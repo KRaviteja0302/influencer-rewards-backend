@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import { normalizeIndianPhone } from '../../utils/phone';
+
+export const phoneSchema = z
+  .string({ required_error: 'phone is required' })
+  .trim()
+  .transform((v, ctx) => {
+    const p = normalizeIndianPhone(v);
+    if (!p) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter a valid 10-digit Indian mobile number' });
+      return z.NEVER;
+    }
+    return p;
+  });
+
+export const passwordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128)
+  .regex(/[A-Za-z]/, 'Password must contain a letter')
+  .regex(/\d/, 'Password must contain a digit');
+
+export const otpRequestBody = z.object({ phone: phoneSchema }).strict();
+export type OtpRequestBody = z.infer<typeof otpRequestBody>;
+
+export const otpVerifyBody = z
+  .object({
+    phone: phoneSchema,
+    code: z.string().trim().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+    role: z.enum(['USER', 'INFLUENCER']).optional(),
+  })
+  .strict();
+export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;
+
+export const loginBody = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(255),
+    password: z.string().min(1).max(128),
+  })
+  .strict();
+export type LoginBody = z.infer<typeof loginBody>;
+
+export const refreshBody = z.object({ refreshToken: z.string().min(20).max(512) }).strict();
+export type RefreshBody = z.infer<typeof refreshBody>;
+
+export const logoutBody = z.object({ refreshToken: z.string().min(20).max(512) }).strict();
+
+export const passwordBody = z
+  .object({
+    currentPassword: z.string().min(1).max(128).optional(),
+    newPassword: passwordSchema,
+  })
+  .strict();
+export type PasswordBody = z.infer<typeof passwordBody>;
+
+export const fcmTokenBody = z.object({ fcmToken: z.string().trim().min(10).max(4096) }).strict();

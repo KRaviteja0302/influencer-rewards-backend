@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+uploads/
+logs/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.tsbuildinfo
+firebase-service-account*.json

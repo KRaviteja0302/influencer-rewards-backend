@@ -1,0 +1,115 @@
+import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { ApiError } from '../utils/ApiError';
+
+/** Defaults used when a key is missing in system_configs (the seed writes the same values). */
+export const CONFIG_DEFAULTS = {
+  'campaign.autoApprove': true as boolean,
+  'campaign.defaultRewardPaise': 1_000,
+  'campaign.defaultBudgetPaise': 100_000,
+  'withdrawal.minPaise': 10_000,
+  'withdrawal.maxPaisePerDay': 5_000_000,
+  'withdrawal.maxOpenRequests': 3,
+  'fraud.clickVelocity.maxClicks': 20,
+  'fraud.clickVelocity.windowMinutes': 10,
+  'fraud.accountsPerIp.maxAccounts': 5,
+  'fraud.accountsPerIp.windowHours': 24,
+  'fraud.withdrawalAfterApprovals.minApprovals': 10,
+  'fraud.withdrawalAfterApprovals.windowHours': 24,
+  'support.faq': [] as { question: string; answer: string }[],
+  'support.contact': { email: 'support@example.com', hours: 'Mon–Sat, 10:00–18:00 IST' },
+} as const;
+
+export type ConfigKey = keyof typeof CONFIG_DEFAULTS;
+
+const positiveInt = z.number().int().positive();
+/** Value validators for known keys (unknown keys accept any JSON). */
+export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
+  'campaign.autoApprove': z.boolean(),
+  'campaign.defaultRewardPaise': z.number().int().min(100).max(100_000),
+  'campaign.defaultBudgetPaise': z.number().int().min(100),
+  'withdrawal.minPaise': z.number().int().min(100),
+  'withdrawal.maxPaisePerDay': positiveInt,
+  'withdrawal.maxOpenRequests': positiveInt.max(50),
+  'fraud.clickVelocity.maxClicks': positiveInt,
+  'fraud.clickVelocity.windowMinutes': positiveInt.max(1440),
+  'fraud.accountsPerIp.maxAccounts': positiveInt,
+  'fraud.accountsPerIp.windowHours': positiveInt.max(720),
+  'fraud.withdrawalAfterApprovals.minApprovals': positiveInt,
+  'fraud.withdrawalAfterApprovals.windowHours': positiveInt.max(720),
+  'support.faq': z.array(z.object({ question: z.string().min(3).max(300), answer: z.string().min(1).max(4000) })).max(100),
+  'support.contact': z.record(z.string(), z.string()),
+};
+
+export const CONFIG_DESCRIPTIONS: Record<string, string> = {
+  'campaign.autoApprove':
+    'true: campaigns from VERIFIED influencers go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
+  'campaign.defaultRewardPaise': 'Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
+  'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
+  'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',
+  'withdrawal.maxPaisePerDay': 'Maximum total withdrawal amount per user per calendar day (IST) in paise.',
+  'withdrawal.maxOpenRequests': 'Maximum number of withdrawals a user can have in REQUESTED/APPROVED/PROCESSING at once.',
+  'fraud.clickVelocity.maxClicks': 'Raise CLICK_VELOCITY flag when one fingerprint/IP exceeds this many clicks in the window.',
+  'fraud.clickVelocity.windowMinutes': 'Window (minutes) for click velocity detection.',
+  'fraud.accountsPerIp.maxAccounts': 'Raise MULTI_ACCOUNT_IP flag when more distinct accounts log in from one IP within the window.',
+  'fraud.accountsPerIp.windowHours': 'Window (hours) for multi-account-per-IP detection.',
+  'fraud.withdrawalAfterApprovals.minApprovals': 'Raise RAPID_WITHDRAWAL flag when a withdrawal follows at least this many approvals in the window.',
+  'fraud.withdrawalAfterApprovals.windowHours': 'Window (hours) for rapid-withdrawal detection.',
+  'support.faq': 'FAQ entries shown in apps: [{ question, answer }].',
+  'support.contact': 'Support contact details shown in apps.',
+};
+
+const CACHE_TTL_MS = 30_000;
+const cache = new Map<string, { value: unknown; at: number }>();
+
+export async function getConfig<K extends ConfigKey>(key: K): Promise<(typeof CONFIG_DEFAULTS)[K]> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as (typeof CONFIG_DEFAULTS)[K];
+  let value: unknown = CONFIG_DEFAULTS[key];
+  try {
+    const row = await prisma.systemConfig.findUnique({ where: { key } });
+    if (row) {
+      const validator = CONFIG_VALIDATORS[key];
+      const parsed = validator ? validator.safeParse(row.value) : { success: true as const, data: row.value };
+      if (parsed.success) value = parsed.data;
+    }
+  } catch {
+    // DB unavailable → defaults
+  }
+  cache.set(key, { value, at: Date.now() });
+  return value as (typeof CONFIG_DEFAULTS)[K];
+}
+
+export async function getNumberConfig(key: ConfigKey): Promise<number> {
+  return Number(await getConfig(key));
+}
+
+export function invalidateConfigCache(key?: string) {
+  if (key) cache.delete(key);
+  else cache.clear();
+}
+
+export async function listConfigs() {
+  const rows = await prisma.systemConfig.findMany({ orderBy: { key: 'asc' } });
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const out = rows.map((r) => ({ key: r.key, value: r.value, description: r.description ?? CONFIG_DESCRIPTIONS[r.key] ?? null, updatedAt: r.updatedAt }));
+  // Include known keys not yet persisted so admins can see effective defaults.
+  for (const [key, value] of Object.entries(CONFIG_DEFAULTS)) {
+    if (!byKey.has(key)) out.push({ key, value: value as Prisma.JsonValue, description: CONFIG_DESCRIPTIONS[key] ?? null, updatedAt: null as unknown as Date });
+  }
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function validateConfigValue(key: string, value: unknown): Prisma.InputJsonValue {
+  const validator = CONFIG_VALIDATORS[key];
+  if (!validator) {
+    if (value === null || value === undefined) throw ApiError.validation('value is required');
+    return value as Prisma.InputJsonValue;
+  }
+  const parsed = validator.safeParse(value);
+  if (!parsed.success) {
+    throw ApiError.validation(`Invalid value for ${key}`, parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })));
+  }
+  return parsed.data as Prisma.InputJsonValue;
+}

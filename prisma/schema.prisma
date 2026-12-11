@@ -1,0 +1,633 @@
+// Influencer Marketing & Rewards Platform — PostgreSQL schema
+// All money values are stored in paise (BigInt) to avoid float errors. 1 INR = 100 paise.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  USER
+  INFLUENCER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum InfluencerVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum CampaignStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  ACTIVE
+  PAUSED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+
+enum ActivityType {
+  LINK_CLICK
+  WATCH_REEL
+  LIKE
+  COMMENT
+  SHARE
+  FOLLOW
+  SAVE
+  CUSTOM
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WalletTxnType {
+  CREDIT
+  DEBIT
+}
+
+enum WalletTxnStatus {
+  PENDING
+  COMPLETED
+  REVERSED
+}
+
+enum WalletTxnSource {
+  REWARD
+  WITHDRAWAL
+  WITHDRAWAL_REVERSAL
+  ADJUSTMENT
+  CAMPAIGN_FUNDING
+  CAMPAIGN_REFUND
+}
+
+enum WithdrawalStatus {
+  REQUESTED
+  APPROVED
+  PROCESSING
+  PAID
+  REJECTED
+  FAILED
+}
+
+enum PaymentStatus {
+  INITIATED
+  SUCCESS
+  FAILED
+}
+
+enum PayoutMethod {
+  UPI
+  BANK_TRANSFER
+}
+
+enum FraudSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum FraudStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+  ACTION_TAKEN
+}
+
+enum NotificationType {
+  SYSTEM
+  CAMPAIGN
+  REWARD
+  WALLET
+  VERIFICATION
+  WITHDRAWAL
+}
+
+enum AdminPermission {
+  USERS_MANAGE
+  INFLUENCERS_MANAGE
+  CAMPAIGNS_MANAGE
+  VERIFICATIONS_MANAGE
+  WALLETS_MANAGE
+  WITHDRAWALS_MANAGE
+  FRAUD_MANAGE
+  NOTIFICATIONS_MANAGE
+  CONFIG_MANAGE
+  ADMINS_MANAGE
+  AUDIT_VIEW
+  REPORTS_VIEW
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id            String        @id @default(uuid()) @db.Uuid
+  phone         String        @unique @db.VarChar(15) // E.164, e.g. +919876543210
+  email         String?       @unique @db.VarChar(255)
+  passwordHash  String?       @map("password_hash") // web login for influencers/admins
+  role          Role          @default(USER)
+  status        AccountStatus @default(ACTIVE)
+  fcmToken      String?       @map("fcm_token")
+  lastLoginAt   DateTime?     @map("last_login_at")
+  deletionRequestedAt DateTime? @map("deletion_requested_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  profile             UserProfile?
+  influencer          Influencer?
+  adminUser           AdminUser?
+  wallet              Wallet?
+  refreshTokens       RefreshToken[]
+  clickEvents         ClickEvent[]
+  conversions         Conversion[]
+  activitySubmissions ActivitySubmission[]
+  withdrawals         Withdrawal[]
+  notifications       Notification[]
+  fraudFlags          FraudFlag[]          @relation("FlaggedUser")
+  auditLogs           AuditLog[]           @relation("Actor")
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model UserProfile {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @unique @map("user_id") @db.Uuid
+  fullName    String?   @map("full_name") @db.VarChar(120)
+  avatarUrl   String?   @map("avatar_url")
+  dateOfBirth DateTime? @map("date_of_birth") @db.Date
+  gender      String?   @db.VarChar(20)
+  city        String?   @db.VarChar(80)
+  state       String?   @db.VarChar(80)
+  instagramHandle String? @map("instagram_handle") @db.VarChar(60)
+  upiId       String?   @map("upi_id") @db.VarChar(100)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model OtpCode {
+  id         String   @id @default(uuid()) @db.Uuid
+  phone      String   @db.VarChar(15)
+  codeHash   String   @map("code_hash")
+  attempts   Int      @default(0)
+  expiresAt  DateTime @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([phone, createdAt])
+  @@map("otp_codes")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  userAgent String?   @map("user_agent")
+  ip        String?   @db.VarChar(64)
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Influencer {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  userId             String                       @unique @map("user_id") @db.Uuid
+  displayName        String                       @map("display_name") @db.VarChar(120)
+  bio                String?
+  category           String?                      @db.VarChar(60)
+  verificationStatus InfluencerVerificationStatus @default(PENDING) @map("verification_status")
+  rejectionReason    String?                      @map("rejection_reason")
+  verifiedAt         DateTime?                    @map("verified_at")
+  verifiedById       String?                      @map("verified_by_id") @db.Uuid
+  createdAt          DateTime                     @default(now()) @map("created_at")
+  updatedAt          DateTime                     @updatedAt @map("updated_at")
+
+  user           User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  socialAccounts InfluencerSocialAccount[]
+  campaigns      Campaign[]
+  clickEvents    ClickEvent[]
+
+  @@index([verificationStatus])
+  @@map("influencers")
+}
+
+model InfluencerSocialAccount {
+  id             String   @id @default(uuid()) @db.Uuid
+  influencerId   String   @map("influencer_id") @db.Uuid
+  platform       String   @default("INSTAGRAM") @db.VarChar(30)
+  handle         String   @db.VarChar(60)
+  profileUrl     String   @map("profile_url")
+  followersCount Int?     @map("followers_count")
+  isPrimary      Boolean  @default(true) @map("is_primary")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  influencer Influencer @relation(fields: [influencerId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, handle])
+  @@index([influencerId])
+  @@map("influencer_social_accounts")
+}
+
+model AdminUser {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String            @unique @map("user_id") @db.Uuid
+  fullName    String            @map("full_name") @db.VarChar(120)
+  isSuperAdmin Boolean          @default(false) @map("is_super_admin")
+  permissions AdminPermission[]
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_users")
+}
+
+// ───────────────────────────── Campaigns ─────────────────────────────
+
+model Campaign {
+  id              String         @id @default(uuid()) @db.Uuid
+  influencerId    String         @map("influencer_id") @db.Uuid
+  title           String         @db.VarChar(150)
+  description     String
+  instructions    String?
+  imageUrl        String?        @map("image_url")
+  reelUrl         String         @map("reel_url")
+  status          CampaignStatus @default(PENDING_APPROVAL)
+  rejectionReason String?        @map("rejection_reason")
+  startDate       DateTime       @map("start_date")
+  endDate         DateTime       @map("end_date")
+  approvedAt      DateTime?      @map("approved_at")
+  approvedById    String?        @map("approved_by_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  influencer          Influencer           @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  budget              CampaignBudget?
+  activities          CampaignActivity[]
+  links               CampaignLink[]
+  clickEvents         ClickEvent[]
+  conversions         Conversion[]
+  activitySubmissions ActivitySubmission[]
+
+  @@index([status, startDate, endDate])
+  @@index([influencerId])
+  @@map("campaigns")
+}
+
+model CampaignBudget {
+  id            String   @id @default(uuid()) @db.Uuid
+  campaignId    String   @unique @map("campaign_id") @db.Uuid
+  totalPaise    BigInt   @map("total_paise")
+  reservedPaise BigInt   @default(0) @map("reserved_paise") // pending rewards
+  spentPaise    BigInt   @default(0) @map("spent_paise")    // approved rewards
+  currency      String   @default("INR") @db.VarChar(3)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@map("campaign_budgets")
+}
+
+model CampaignActivity {
+  id               String       @id @default(uuid()) @db.Uuid
+  campaignId       String       @map("campaign_id") @db.Uuid
+  type             ActivityType
+  title            String       @db.VarChar(150)
+  instructions     String?
+  rewardPaise      BigInt       @map("reward_paise")
+  requiresEvidence Boolean      @default(true) @map("requires_evidence")
+  maxPerUser       Int          @default(1) @map("max_per_user")
+  isActive         Boolean      @default(true) @map("is_active")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  campaign    Campaign             @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  submissions ActivitySubmission[]
+  conversions Conversion[]
+
+  @@index([campaignId])
+  @@map("campaign_activities")
+}
+
+model CampaignLink {
+  id         String   @id @default(uuid()) @db.Uuid
+  campaignId String   @map("campaign_id") @db.Uuid
+  code       String   @unique @db.VarChar(16)
+  label      String?  @db.VarChar(80)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  clickEvents ClickEvent[]
+
+  @@index([campaignId])
+  @@map("campaign_links")
+}
+
+model ClickEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  campaignId   String   @map("campaign_id") @db.Uuid
+  influencerId String   @map("influencer_id") @db.Uuid
+  linkId       String   @map("link_id") @db.Uuid
+  userId       String?  @map("user_id") @db.Uuid
+  isUnique     Boolean  @map("is_unique")
+  fingerprint  String   @db.VarChar(128) // sha256(userId) or sha256(ip+ua) for anonymous
+  ip           String?  @db.VarChar(64)
+  userAgent    String?  @map("user_agent")
+  deviceType   String?  @map("device_type") @db.VarChar(30)
+  platform     String?  @db.VarChar(30)
+  referrer     String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  campaign   Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  influencer Influencer   @relation(fields: [influencerId], references: [id], onDelete: Cascade)
+  link       CampaignLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  user       User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, createdAt])
+  @@index([campaignId, fingerprint])
+  @@index([influencerId, createdAt])
+  @@index([userId])
+  @@map("click_events")
+}
+
+// A verified conversion = an approved activity submission that earned a reward.
+model Conversion {
+  id           String   @id @default(uuid()) @db.Uuid
+  campaignId   String   @map("campaign_id") @db.Uuid
+  activityId   String   @map("activity_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  submissionId String   @unique @map("submission_id") @db.Uuid
+  rewardPaise  BigInt   @map("reward_paise")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  campaign   Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  activity   CampaignActivity   @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submission ActivitySubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+  @@index([userId])
+  @@map("conversions")
+}
+
+// ───────────────────────────── Verification ─────────────────────────────
+
+model ActivitySubmission {
+  id              String           @id @default(uuid()) @db.Uuid
+  campaignId      String           @map("campaign_id") @db.Uuid
+  activityId      String           @map("activity_id") @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  status          SubmissionStatus @default(PENDING)
+  note            String?
+  instagramUsername String?        @map("instagram_username") @db.VarChar(60)
+  rewardPaise     BigInt           @map("reward_paise") // snapshot at submission time
+  rejectionReason String?          @map("rejection_reason")
+  reviewedById    String?          @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime?        @map("reviewed_at")
+  idempotencyKey  String?          @unique @map("idempotency_key") @db.VarChar(80)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  campaign         Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  activity         CampaignActivity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  evidenceFiles    EvidenceFile[]
+  verificationLogs VerificationLog[]
+  conversion       Conversion?
+
+  @@index([status, createdAt])
+  @@index([campaignId, status])
+  @@index([userId, activityId])
+  @@map("activity_submissions")
+}
+
+model EvidenceFile {
+  id           String   @id @default(uuid()) @db.Uuid
+  submissionId String   @map("submission_id") @db.Uuid
+  storageKey   String   @map("storage_key")
+  url          String
+  mimeType     String   @map("mime_type") @db.VarChar(60)
+  sizeBytes    Int      @map("size_bytes")
+  sha256       String   @db.VarChar(64) // duplicate evidence detection
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  submission ActivitySubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([sha256])
+  @@index([submissionId])
+  @@map("evidence_files")
+}
+
+model VerificationLog {
+  id           String           @id @default(uuid()) @db.Uuid
+  submissionId String           @map("submission_id") @db.Uuid
+  actorId      String?          @map("actor_id") @db.Uuid
+  fromStatus   SubmissionStatus? @map("from_status")
+  toStatus     SubmissionStatus @map("to_status")
+  note         String?
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  submission ActivitySubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@map("verification_logs")
+}
+
+// ───────────────────────────── Money ─────────────────────────────
+
+model Wallet {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @unique @map("user_id") @db.Uuid
+  availablePaise      BigInt   @default(0) @map("available_paise")
+  pendingPaise        BigInt   @default(0) @map("pending_paise")
+  lockedPaise         BigInt   @default(0) @map("locked_paise") // held for withdrawals in progress
+  lifetimeEarnedPaise BigInt   @default(0) @map("lifetime_earned_paise")
+  currency            String   @default("INR") @db.VarChar(3)
+  version             Int      @default(0) // optimistic concurrency
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id                 String          @id @default(uuid()) @db.Uuid
+  walletId           String          @map("wallet_id") @db.Uuid
+  type               WalletTxnType
+  source             WalletTxnSource
+  status             WalletTxnStatus @default(COMPLETED)
+  amountPaise        BigInt          @map("amount_paise")
+  balanceAfterPaise  BigInt          @map("balance_after_paise")
+  description        String?
+  referenceType      String?         @map("reference_type") @db.VarChar(40)
+  referenceId        String?         @map("reference_id") @db.Uuid
+  idempotencyKey     String          @unique @map("idempotency_key") @db.VarChar(120) // prevents duplicate credits
+  createdById        String?         @map("created_by_id") @db.Uuid
+  createdAt          DateTime        @default(now()) @map("created_at")
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("wallet_transactions")
+}
+
+model RewardRule {
+  id                   String       @id @default(uuid()) @db.Uuid
+  activityType         ActivityType @unique @map("activity_type")
+  defaultRewardPaise   BigInt       @map("default_reward_paise")
+  minRewardPaise       BigInt       @map("min_reward_paise")
+  maxRewardPaise       BigInt       @map("max_reward_paise")
+  requiresEvidence     Boolean      @default(true) @map("requires_evidence")
+  isEnabled            Boolean      @default(true) @map("is_enabled")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+
+  @@map("reward_rules")
+}
+
+model Withdrawal {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  amountPaise     BigInt           @map("amount_paise")
+  method          PayoutMethod
+  upiId           String?          @map("upi_id") @db.VarChar(100)
+  accountHolder   String?          @map("account_holder") @db.VarChar(120)
+  accountNumber   String?          @map("account_number") @db.VarChar(30)
+  ifsc            String?          @db.VarChar(15)
+  status          WithdrawalStatus @default(REQUESTED)
+  rejectionReason String?          @map("rejection_reason")
+  reviewedById    String?          @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime?        @map("reviewed_at")
+  idempotencyKey  String           @unique @map("idempotency_key") @db.VarChar(80)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  paymentTransactions PaymentTransaction[]
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@map("withdrawals")
+}
+
+model PaymentTransaction {
+  id              String        @id @default(uuid()) @db.Uuid
+  withdrawalId    String        @map("withdrawal_id") @db.Uuid
+  amountPaise     BigInt        @map("amount_paise")
+  provider        String        @default("MANUAL") @db.VarChar(40)
+  providerRef     String?       @map("provider_ref") @db.VarChar(120) // UTR / payout id
+  status          PaymentStatus @default(INITIATED)
+  failureReason   String?       @map("failure_reason")
+  processedById   String?       @map("processed_by_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  withdrawal Withdrawal @relation(fields: [withdrawalId], references: [id], onDelete: Restrict)
+
+  @@index([withdrawalId])
+  @@index([status])
+  @@map("payment_transactions")
+}
+
+// ───────────────────────────── Ops ─────────────────────────────
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(150)
+  body      String
+  data      Json?
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model FraudFlag {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String?       @map("user_id") @db.Uuid
+  entityType  String        @map("entity_type") @db.VarChar(40) // CLICK | SUBMISSION | WITHDRAWAL | USER
+  entityId    String?       @map("entity_id") @db.Uuid
+  reason      String        @db.VarChar(80) // e.g. CLICK_VELOCITY, DUPLICATE_EVIDENCE
+  details     Json?
+  severity    FraudSeverity @default(MEDIUM)
+  status      FraudStatus   @default(OPEN)
+  reviewedById String?      @map("reviewed_by_id") @db.Uuid
+  reviewedAt  DateTime?     @map("reviewed_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  user User? @relation("FlaggedUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, severity])
+  @@index([userId])
+  @@map("fraud_flags")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorRole  Role?    @map("actor_role")
+  action     String   @db.VarChar(80) // e.g. CAMPAIGN_APPROVED, WALLET_ADJUSTED
+  entityType String   @map("entity_type") @db.VarChar(40)
+  entityId   String?  @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("Actor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model SystemConfig {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  description String?
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("system_configs")
+}
