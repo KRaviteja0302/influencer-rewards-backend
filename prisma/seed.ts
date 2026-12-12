@@ -146,9 +146,10 @@ const SAMPLE_PACKAGES: Prisma.PackageCreateManyInput[] = [
     tagline: 'Try it out with your first reel',
     pricePaise: 49_900n,
     durationDays: 30,
+    maxLiveCampaigns: 1,
     theme: 'OCEAN',
     sortOrder: 1,
-    features: ['1 live campaign', 'Click tracking link', 'Basic report', 'Email support'],
+    features: ['Click tracking link', 'Basic report', 'Email support'],
   },
   {
     name: 'Growth',
@@ -158,7 +159,8 @@ const SAMPLE_PACKAGES: Prisma.PackageCreateManyInput[] = [
     theme: 'VIOLET',
     badge: 'Most popular',
     sortOrder: 2,
-    features: ['5 live campaigns', 'Instagram Reels and YouTube promotion', 'Daily click report', 'Priority review'],
+    maxLiveCampaigns: 5,
+    features: ['Instagram Reels and YouTube promotion', 'Daily click report', 'Priority review'],
   },
   {
     name: 'Pro',
@@ -168,7 +170,8 @@ const SAMPLE_PACKAGES: Prisma.PackageCreateManyInput[] = [
     theme: 'SUNSET',
     badge: 'Best value',
     sortOrder: 3,
-    features: ['15 live campaigns', 'Instagram, YouTube and Facebook', 'Home screen banner', 'Phone support'],
+    maxLiveCampaigns: 15,
+    features: ['Instagram, YouTube and Facebook', 'Home screen banner', 'Phone support'],
   },
   {
     name: 'Business',
@@ -177,7 +180,8 @@ const SAMPLE_PACKAGES: Prisma.PackageCreateManyInput[] = [
     durationDays: 180,
     theme: 'NIGHT',
     sortOrder: 4,
-    features: ['Unlimited campaigns', 'All platforms', 'Google review link for your customers', 'Dedicated manager'],
+    maxLiveCampaigns: null,
+    features: ['All platforms', 'Google review link for your customers', 'Dedicated manager'],
   },
 ];
 

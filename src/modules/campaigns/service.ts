@@ -1,5 +1,5 @@
 import { Prisma, type CampaignStatus } from '@prisma/client';
-import { isUniqueViolation, prisma } from '../../lib/prisma';
+import { isUniqueViolation, prisma, withTx } from '../../lib/prisma';
 import { storeImage } from '../../lib/storage';
 import { getConfig } from '../../services/systemConfig';
 import { generateLinkCode } from '../../lib/linkCode';
@@ -15,6 +15,7 @@ import { pageMeta, skipTake } from '../../utils/pagination';
 import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins } from '../notifications/service';
+import { coveredByPackage, isHiddenByPackage, OPEN_STATUSES, reserveCampaignPlace } from '../packages/limits';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
@@ -53,14 +54,15 @@ export async function getOwnedCampaign(userId: string, campaignId: string) {
 
 // ───────────────────────────── Listing ─────────────────────────────
 
-/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free). */
+/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free) and covered by the influencer's package. */
 export async function listPublic(query: ListCampaignsQuery) {
   await syncCampaignStatuses();
   const { skip, take } = skipTake(query);
   const search = query.q ? `%${query.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
   const where = Prisma.sql`
     c.status IN ('ACTIVE'::"CampaignStatus", 'APPROVED'::"CampaignStatus")
-    AND c.start_date <= now() AND c.end_date > now()
+    AND c.start_date <= (now() AT TIME ZONE 'UTC') AND c.end_date > (now() AT TIME ZONE 'UTC')
+    AND ${coveredByPackage}
     AND ((b.total_paise - b.reserved_paise - b.spent_paise) > 0
       OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0))
     ${search ? Prisma.sql`AND (c.title ILIKE ${search} OR c.description ILIKE ${search} OR i.display_name ILIKE ${search})` : Prisma.empty}`;
@@ -97,13 +99,17 @@ export async function getById(id: string, user: Express.AuthUser) {
   }
   if (!isAdmin && !isOwner && !PUBLIC_VISIBLE_STATUSES.includes(campaign.status)) throw ApiError.notFound('Campaign not found');
 
+  const hiddenByPackage = await isHiddenByPackage(campaign);
   const dto = campaignDTO(campaign, { includeLinks: isAdmin || isOwner, publicView: !isAdmin && !isOwner });
+  if (isAdmin || isOwner) dto.hiddenByPackage = hiddenByPackage;
   if (!isAdmin && !isOwner) {
     const progress = await prisma.activitySubmission.groupBy({
       by: ['activityId', 'status'],
       where: { campaignId: id, userId: user.id },
       _count: { _all: true },
     });
+    // People who already took part can still open it to see their result.
+    if (hiddenByPackage && progress.length === 0) throw ApiError.notFound('Campaign not found');
     dto.myProgress = progress.map((p) => ({ activityId: p.activityId, submissionStatus: p.status, count: p._count._all }));
   }
   return dto;
@@ -163,33 +169,36 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   let campaign;
   for (let attempt = 0; ; attempt++) {
     try {
-      campaign = await prisma.campaign.create({
-        data: {
-          influencerId: inf.id,
-          title: body.title,
-          description: body.description ?? '',
-          instructions: body.instructions,
-          reelUrl: body.reelUrl,
-          imageUrl: body.imageUrl,
-          startDate,
-          endDate,
-          status,
-          approvedAt: autoApprove ? now : null,
-          budget: { create: { totalPaise: BigInt(budgetPaise) } },
-          activities: {
-            create: activities.map((a, i) => ({
-              type: a.type,
-              title: a.title,
-              instructions: a.instructions,
-              rewardPaise: BigInt(a.rewardPaise),
-              requiresEvidence: evidence[i]!,
-              maxPerUser: a.maxPerUser ?? 1,
-            })),
+      campaign = await withTx(async (tx) => {
+        await reserveCampaignPlace(tx, userId);
+        return tx.campaign.create({
+          data: {
+            influencerId: inf.id,
+            title: body.title,
+            description: body.description ?? '',
+            instructions: body.instructions,
+            reelUrl: body.reelUrl,
+            imageUrl: body.imageUrl,
+            startDate,
+            endDate,
+            status,
+            approvedAt: autoApprove ? now : null,
+            budget: { create: { totalPaise: BigInt(budgetPaise) } },
+            activities: {
+              create: activities.map((a, i) => ({
+                type: a.type,
+                title: a.title,
+                instructions: a.instructions,
+                rewardPaise: BigInt(a.rewardPaise),
+                requiresEvidence: evidence[i]!,
+                maxPerUser: a.maxPerUser ?? 1,
+              })),
+            },
+            // Every campaign gets a tracking link right away so it can be shared.
+            links: { create: { code: generateLinkCode(), label: 'Default' } },
           },
-          // Every campaign gets a tracking link right away so it can be shared.
-          links: { create: { code: generateLinkCode(), label: 'Default' } },
-        },
-        include: campaignIncludeWithLinks,
+          include: campaignIncludeWithLinks,
+        });
       });
       break;
     } catch (err) {
@@ -247,6 +256,8 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    // Re-sending a rejected campaign takes a place again.
+    if (!OPEN_STATUSES.includes(campaign.status)) await reserveCampaignPlace(tx, userId);
     if (body.budgetPaise !== undefined) {
       const b = campaign.budget;
       if (b && budgetPaise < b.reservedPaise + b.spentPaise) throw ApiError.conflict('Budget cannot be lower than reserved + spent');
@@ -312,6 +323,7 @@ async function ownerTransition(userId: string, campaignId: string, action: 'paus
   else {
     if (campaign.status !== 'PAUSED') throw ApiError.conflict(`Only PAUSED campaigns can be resumed (current: ${campaign.status})`);
     if (campaign.endDate.getTime() <= Date.now()) throw ApiError.conflict('Campaign has already ended');
+    if (await isHiddenByPackage(campaign)) throw ApiError.conflict('Your package does not cover this campaign. Choose or renew a package first.');
     target = campaign.startDate.getTime() <= Date.now() ? 'ACTIVE' : 'APPROVED';
   }
   if (!canTransition(campaign.status, target, 'OWNER')) {

@@ -5,6 +5,7 @@ import { pageMeta, skipTake } from '../../utils/pagination';
 import { toNum } from '../../utils/response';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
+import { campaignUsage, liveCampaignsLabel, lockUser } from './limits';
 import type { PackageBody, PackageRequestsQuery } from './schema';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ export function packageDTO(p: Package) {
     tagline: p.tagline,
     pricePaise: toNum(p.pricePaise),
     durationDays: p.durationDays,
+    maxLiveCampaigns: p.maxLiveCampaigns,
     features: p.features,
     badge: p.badge,
     theme: p.theme,
@@ -38,6 +40,7 @@ export function packageRequestDTO(r: PackageRequest) {
     packageName: r.packageName,
     pricePaise: toNum(r.pricePaise),
     durationDays: r.durationDays,
+    maxLiveCampaigns: r.maxLiveCampaigns,
     status: effectiveStatus(r),
     rejectionReason: r.rejectionReason,
     reviewedAt: r.reviewedAt,
@@ -53,26 +56,25 @@ const adminInclude = {
 
 const ORDER: Prisma.PackageOrderByWithRelationInput[] = [{ sortOrder: 'asc' }, { createdAt: 'asc' }];
 
-/** Serialises one user's package changes, so they never hold two pending or two running packages. */
-async function lockUser(tx: Prisma.TransactionClient, userId: string) {
-  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
-}
-
 // ───────────────────────────── App ─────────────────────────────
 
+/** Cards for the app: the campaign limit is always the first line, so it cannot differ from the real limit. */
 export async function listActive() {
-  return (await prisma.package.findMany({ where: { isActive: true }, orderBy: ORDER })).map(packageDTO);
+  const rows = await prisma.package.findMany({ where: { isActive: true }, orderBy: ORDER });
+  return rows.map((p) => ({ ...packageDTO(p), features: [liveCampaignsLabel(p.maxLiveCampaigns), ...p.features] }));
 }
 
-/** The user's running package and their most recent request (whatever its status). */
+/** The user's running package, their most recent request (whatever its status) and how many campaigns they may have. */
 export async function mine(userId: string) {
-  const [active, latest] = await Promise.all([
+  const [active, latest, campaigns] = await Promise.all([
     prisma.packageRequest.findFirst({ where: { userId, status: 'ACTIVE', endsAt: { gt: new Date() } }, orderBy: { startsAt: 'desc' } }),
     prisma.packageRequest.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+    campaignUsage(userId),
   ]);
   return {
     active: active ? packageRequestDTO(active) : null,
     latest: latest ? packageRequestDTO(latest) : null,
+    campaigns,
   };
 }
 
@@ -89,7 +91,7 @@ export async function select(userId: string, packageId: string) {
     if (running) throw ApiError.conflict(`${pkg.name} is already active on your account`);
     if (pending) await tx.packageRequest.update({ where: { id: pending.id }, data: { status: 'CANCELLED' } });
     const request = await tx.packageRequest.create({
-      data: { userId, packageId: pkg.id, packageName: pkg.name, pricePaise: pkg.pricePaise, durationDays: pkg.durationDays },
+      data: { userId, packageId: pkg.id, packageName: pkg.name, pricePaise: pkg.pricePaise, durationDays: pkg.durationDays, maxLiveCampaigns: pkg.maxLiveCampaigns },
     });
     return { request, isNew: true };
   });
@@ -201,7 +203,7 @@ export async function approveRequest(id: string, actor: AuditContext) {
   notifyUserAsync(r.userId, {
     type: 'SYSTEM',
     title: 'Package activated',
-    body: `Your ${r.packageName} package is active for ${r.durationDays} days.`,
+    body: `Your ${r.packageName} package is active for ${r.durationDays} days: ${liveCampaignsLabel(r.maxLiveCampaigns).toLowerCase()} at one time.`,
     data: { packageRequestId: r.id },
   });
   return adminRequestDTO(r);

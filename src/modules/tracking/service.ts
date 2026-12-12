@@ -8,6 +8,7 @@ import { writeAudit, type AuditContext } from '../audit/service';
 import { getOwnedCampaign } from '../campaigns/service';
 import { syncOne } from '../campaigns/status';
 import { checkClickVelocity } from '../fraud/service';
+import { isHiddenByPackage } from '../packages/limits';
 
 export { generateLinkCode };
 
@@ -72,7 +73,7 @@ async function loadActiveLink(code: string) {
   const link = await prisma.campaignLink.findUnique({ where: { code }, include: { campaign: { include: campaignInclude } } });
   if (!link || !link.isActive) throw ApiError.notFound('Link not found');
   link.campaign.status = await syncOne(link.campaign);
-  if (!TRACKABLE.includes(link.campaign.status)) throw ApiError.notFound('Link not found');
+  if (!TRACKABLE.includes(link.campaign.status) || (await isHiddenByPackage(link.campaign))) throw ApiError.notFound('Link not found');
   return link;
 }
 

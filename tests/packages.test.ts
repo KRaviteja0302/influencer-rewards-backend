@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { bannerBody } from '../src/modules/banners/schema';
 import { packageBody } from '../src/modules/packages/schema';
+import { assertCanCreate, liveCampaignsLabel, toUsage } from '../src/modules/packages/limits';
 import { effectiveStatus } from '../src/modules/packages/service';
 
-const pkg = { name: 'Growth', pricePaise: 149_900, durationDays: 30, features: ['5 campaigns'] };
+const pkg = { name: 'Growth', pricePaise: 149_900, durationDays: 30, maxLiveCampaigns: 5, features: ['Daily report'] };
 const banner = { platform: 'YOUTUBE', title: 'Grow your channel' };
 
 describe('package validation', () => {
@@ -17,7 +18,8 @@ describe('package validation', () => {
     ['negative price', { pricePaise: -1 }],
     ['fractional paise', { pricePaise: 10.5 }],
     ['zero duration', { durationDays: 0 }],
-    ['no features', { features: [] }],
+    ['missing limit', { maxLiveCampaigns: undefined }],
+    ['zero limit', { maxLiveCampaigns: 0 }],
     ['blank feature', { features: ['  '] }],
     ['unknown theme', { theme: 'PINK' }],
     ['unknown field', { hacked: true }],
@@ -34,6 +36,23 @@ describe('banner validation', () => {
 
   it.each(['http://example.com', 'javascript:alert(1)', 'not a url'])('rejects link %s', (linkUrl) => {
     expect(bannerBody.safeParse({ ...banner, linkUrl }).success).toBe(false);
+  });
+});
+
+describe('campaign limit', () => {
+  const starter = { packageName: 'Starter', maxLiveCampaigns: 1 };
+  it('no package → no campaigns', () => {
+    expect(toUsage(null, 0)).toMatchObject({ max: 0, canCreate: false });
+    expect(() => assertCanCreate(toUsage(null, 0))).toThrow(/Choose a package first/);
+  });
+  it('allows up to the limit at one time', () => {
+    expect(toUsage(starter, 0).canCreate).toBe(true);
+    expect(toUsage(starter, 1).canCreate).toBe(false);
+    expect(() => assertCanCreate(toUsage(starter, 1))).toThrow(/Starter package allows 1 live campaign\./);
+    expect(toUsage({ packageName: 'Business', maxLiveCampaigns: null }, 500).canCreate).toBe(true);
+  });
+  it('names the limit', () => {
+    expect([1, 5, null].map(liveCampaignsLabel)).toEqual(['1 live campaign', '5 live campaigns', 'Unlimited live campaigns']);
   });
 });
 

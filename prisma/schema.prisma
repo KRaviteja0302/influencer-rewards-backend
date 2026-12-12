@@ -657,6 +657,8 @@ model Package {
   tagline      String?  @db.VarChar(140)
   pricePaise   BigInt   @map("price_paise")
   durationDays Int      @map("duration_days")
+  /// Campaigns that may be live at one time. Null = unlimited.
+  maxLiveCampaigns Int? @map("max_live_campaigns")
   features     String[]
   badge        String?  @db.VarChar(24)
   theme        String   @default("VIOLET") @db.VarChar(20)
@@ -671,7 +673,7 @@ model Package {
   @@map("packages")
 }
 
-/// A user choosing a package. Name, price and duration are copied so later edits do not change it.
+/// A user choosing a package. Name, price, duration and campaign limit are copied so later edits do not change it.
 model PackageRequest {
   id              String               @id @default(uuid()) @db.Uuid
   userId          String               @map("user_id") @db.Uuid
@@ -679,6 +681,7 @@ model PackageRequest {
   packageName     String               @map("package_name") @db.VarChar(60)
   pricePaise      BigInt               @map("price_paise")
   durationDays    Int                  @map("duration_days")
+  maxLiveCampaigns Int?                @map("max_live_campaigns")
   status          PackageRequestStatus @default(PENDING)
   rejectionReason String?              @map("rejection_reason")
   reviewedById    String?              @map("reviewed_by_id") @db.Uuid

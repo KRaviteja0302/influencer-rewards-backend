@@ -121,7 +121,7 @@ const schemas: Record<string, JsonSchema> = {
     status: { type: 'string', enum: [...camp.CAMPAIGN_STATUSES] }, rejectionReason: nstr, startDate: dt, endDate: dt, createdAt: dt,
     influencer: obj({ id: uuid, displayName: str, socialAccounts: arr(ref('SocialAccount')) }),
     budget: ref('Budget'), activities: arr(ref('Activity')), links: arr(ref('CampaignLink')),
-    stats: ref('CampaignStats'),
+    stats: ref('CampaignStats'), hiddenByPackage: { type: 'boolean', description: 'owner / admin detail only: users cannot see it because the package ended or is too small' },
     myProgress: arr(obj({ activityId: uuid, submissionStatus: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] }, count: int })),
   }),
   EvidenceFile: obj({ id: uuid, url: str, mimeType: str, sizeBytes: int }),
@@ -149,9 +149,9 @@ const schemas: Record<string, JsonSchema> = {
   Notification: obj({ id: uuid, type: { type: 'string', enum: ['SYSTEM', 'CAMPAIGN', 'REWARD', 'WALLET', 'VERIFICATION', 'WITHDRAWAL'] }, title: str, body: str, data: { type: 'object', nullable: true }, readAt: ndt, createdAt: dt }),
   FraudFlag: obj({ id: uuid, userId: { ...uuid, nullable: true }, entityType: str, entityId: nstr, reason: str, details: { type: 'object' }, severity: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] }, status: { type: 'string', enum: ['OPEN', 'REVIEWED', 'DISMISSED', 'ACTION_TAKEN'] }, reviewedById: nstr, reviewedAt: ndt, createdAt: dt }),
   RewardRule: obj({ id: uuid, activityType: { type: 'string', enum: [...rew.ACTIVITY_TYPES] }, defaultRewardPaise: int, minRewardPaise: int, maxRewardPaise: int, requiresEvidence: bool, isEnabled: bool }),
-  Package: obj({ id: uuid, name: str, tagline: nstr, pricePaise: int, durationDays: int, features: arr(str), badge: nstr, theme: { type: 'string', enum: [...pkg.PACKAGE_THEMES] }, sortOrder: int, isActive: bool, createdAt: dt, updatedAt: dt }),
+  Package: obj({ id: uuid, name: str, tagline: nstr, pricePaise: int, durationDays: int, maxLiveCampaigns: { type: 'integer', nullable: true, description: 'Campaigns live at one time, null = unlimited' }, features: arr(str), badge: nstr, theme: { type: 'string', enum: [...pkg.PACKAGE_THEMES] }, sortOrder: int, isActive: bool, createdAt: dt, updatedAt: dt }),
   PackageRequest: obj({
-    id: uuid, packageId: { ...uuid, nullable: true }, packageName: str, pricePaise: int, durationDays: int,
+    id: uuid, packageId: { ...uuid, nullable: true }, packageName: str, pricePaise: int, durationDays: int, maxLiveCampaigns: { type: 'integer', nullable: true },
     status: { type: 'string', enum: [...pkg.PACKAGE_REQUEST_STATUSES, 'EXPIRED'] }, rejectionReason: nstr,
     reviewedAt: ndt, startsAt: ndt, endsAt: ndt, createdAt: dt, user: { type: 'object', description: 'admin views only' },
   }),
@@ -223,7 +223,7 @@ const E: Endpoint[] = [
   { method: 'get', path: '/rewards/rules', tag: 'Wallet', summary: 'Reward rules (limits for campaign activities)', access: 'auth', response: arr(ref('RewardRule')) },
   // Packages & banners
   { method: 'get', path: '/packages', tag: 'Packages', summary: 'Packages on sale', access: 'auth', response: arr(ref('Package')) },
-  { method: 'get', path: '/packages/me', tag: 'Packages', summary: 'My running package and latest request', access: 'auth', response: obj({ active: { ...ref('PackageRequest'), nullable: true }, latest: { ...ref('PackageRequest'), nullable: true } }) },
+  { method: 'get', path: '/packages/me', tag: 'Packages', summary: 'My running package and latest request', access: 'auth', response: obj({ active: { ...ref('PackageRequest'), nullable: true }, latest: { ...ref('PackageRequest'), nullable: true }, campaigns: obj({ packageName: nstr, live: int, max: { type: 'integer', nullable: true, description: '0 without a running package, null = unlimited' }, canCreate: bool }) }) },
   { method: 'post', path: '/packages/{id}/select', tag: 'Packages', summary: 'Choose a package (waits for admin approval)', access: 'auth', response: ref('PackageRequest'), status: 201 },
   { method: 'get', path: '/banners', tag: 'Packages', summary: 'Banners for the influencer home screen', access: 'auth', response: arr(ref('Banner')) },
   // Withdrawals

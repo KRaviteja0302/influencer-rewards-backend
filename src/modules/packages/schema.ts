@@ -11,7 +11,10 @@ export const packageBody = z
     tagline: z.string().trim().max(140).nullable().optional(),
     pricePaise: z.number().int().min(0).max(100_000_000),
     durationDays: z.number().int().min(1).max(3650),
-    features: z.array(z.string().trim().min(1).max(120)).min(1).max(10),
+    /** Campaigns that may be live at one time, null = unlimited. Always sent, so it is never changed by accident. */
+    maxLiveCampaigns: z.number().int().min(1).max(1000).nullable(),
+    /** Extra lines. The app shows the campaign limit as the first line by itself. */
+    features: z.array(z.string().trim().min(1).max(120)).max(10),
     badge: z.string().trim().max(24).nullable().optional(),
     theme: z.enum(PACKAGE_THEMES).default('VIOLET'),
     sortOrder: z.number().int().min(0).max(1000).default(0),
