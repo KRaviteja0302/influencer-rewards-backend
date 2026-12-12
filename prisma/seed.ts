@@ -28,7 +28,7 @@ const FAQ = [
   {
     question: 'How do I earn rewards?',
     answer:
-      'Open a live campaign, complete an activity (for example watch the reel, like, comment or follow on Instagram) and submit proof with a clear screenshot. Our team reviews every submission; once approved, the reward moves to your available wallet balance.',
+      'Open a live campaign, complete an activity (for example watch a reel on Instagram or a video on YouTube) and submit proof with a clear screenshot. Our team reviews every submission; once approved, the reward moves to your available wallet balance.',
   },
   {
     question: 'Why is my reward showing as "pending"?',
@@ -38,12 +38,12 @@ const FAQ = [
   {
     question: 'Do link clicks earn money automatically?',
     answer:
-      'No. Clicking a campaign link only opens the reel and is counted for the influencer’s analytics. Rewards are paid only for activities you submit and that our team approves.',
+      'No. Clicking a campaign link only opens the post and is counted for the influencer’s analytics. Rewards are paid only for activities you submit and that our team approves.',
   },
   {
     question: 'What kind of screenshot should I upload?',
     answer:
-      'Upload an uncropped JPG, PNG or WEBP screenshot (max 5 MB, up to 3 per submission) that clearly shows your Instagram username and the completed action. Edited, reused or someone else’s screenshots are rejected and may lead to account suspension.',
+      'Upload an uncropped JPG, PNG or WEBP screenshot (max 5 MB, up to 3 per submission) that clearly shows your account name and the completed action. Edited, reused or someone else’s screenshots are rejected and may lead to account suspension.',
   },
   {
     question: 'What is the minimum withdrawal amount?',

@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { remainingBudget } from '../lib/money';
+import { platformOf } from '../modules/campaigns/platform';
 import { maskAccountNumber, maskPhone, toNum } from '../utils/response';
 
 // ───────────────────────────── Users ─────────────────────────────
@@ -130,6 +131,7 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
     instructions: c.instructions,
     imageUrl: c.imageUrl,
     reelUrl: c.reelUrl,
+    platform: platformOf(c.reelUrl),
     status: c.status,
     rejectionReason: opts.publicView ? null : c.rejectionReason,
     startDate: c.startDate,
@@ -158,7 +160,7 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
 export const submissionInclude = {
   evidenceFiles: { orderBy: { createdAt: 'asc' } },
   activity: { select: { id: true, type: true, title: true } },
-  campaign: { select: { id: true, title: true, imageUrl: true } },
+  campaign: { select: { id: true, title: true, imageUrl: true, reelUrl: true } },
 } satisfies Prisma.ActivitySubmissionInclude;
 
 export type SubmissionWithRelations = Prisma.ActivitySubmissionGetPayload<{ include: typeof submissionInclude }>;
@@ -178,7 +180,7 @@ export function submissionDTO(s: SubmissionWithRelations) {
     createdAt: s.createdAt,
     evidenceFiles: s.evidenceFiles.map((e) => ({ id: e.id, url: e.url, mimeType: e.mimeType, sizeBytes: e.sizeBytes })),
     activity: { id: s.activity.id, type: s.activity.type, title: s.activity.title },
-    campaign: { id: s.campaign.id, title: s.campaign.title, imageUrl: s.campaign.imageUrl },
+    campaign: { id: s.campaign.id, title: s.campaign.title, imageUrl: s.campaign.imageUrl, platform: platformOf(s.campaign.reelUrl) },
   };
 }
 

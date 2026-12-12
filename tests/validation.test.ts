@@ -2,6 +2,7 @@ import type { RewardRule } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { otpRequestBody, otpVerifyBody, passwordBody } from '../src/modules/auth/schema';
 import { createCampaignBody } from '../src/modules/campaigns/schema';
+import { defaultActivity, detectPlatform } from '../src/modules/campaigns/platform';
 import { canTransition, computeAutoStatus } from '../src/modules/campaigns/status';
 import { createSubmissionBody } from '../src/modules/activities/schema';
 import { validateActivitiesAgainstRules } from '../src/modules/rewards/service';
@@ -58,7 +59,43 @@ describe('campaign validation', () => {
     expect(createCampaignBody.safeParse(base).success).toBe(true);
   });
 
-  it('only allows https instagram reel URLs (no open redirect)', () => {
+  it.each([
+    ['https://www.instagram.com/reel/Cxyz123/', 'INSTAGRAM'],
+    ['https://youtu.be/dQw4w9WgXcQ', 'YOUTUBE'],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'YOUTUBE'],
+    ['https://m.youtube.com/shorts/abc123', 'YOUTUBE'],
+    ['https://www.youtube.com/@channel', 'YOUTUBE'],
+    ['https://www.facebook.com/page/posts/123', 'FACEBOOK'],
+    ['https://fb.watch/abc/', 'FACEBOOK'],
+    ['https://g.page/r/CabcDEF/review', 'GOOGLE_REVIEW'],
+    ['https://maps.app.goo.gl/abc123', 'GOOGLE_REVIEW'],
+    ['https://search.google.com/local/writereview?placeid=ChIJ', 'GOOGLE_REVIEW'],
+    ['https://www.google.com/maps/place/Cafe', 'GOOGLE_REVIEW'],
+  ])('recognises %s as %s', (reelUrl, platform) => {
+    expect(detectPlatform(reelUrl)).toBe(platform);
+    expect(createCampaignBody.safeParse({ title: 'My post', reelUrl }).success).toBe(true);
+  });
+
+  it.each([
+    'https://www.youtube.com/redirect?q=https://evil.com',
+    'https://youtube.com/',
+    'https://www.facebook.com/l.php?u=https://evil.com',
+    'https://l.facebook.com/l.php?u=https://evil.com',
+    'https://www.google.com/url?q=https://evil.com',
+    'https://www.google.com/maps/../url?q=https://evil.com',
+    'https://www.google.com/mapsfoo',
+    'https://goo.gl/abc',
+    'http://youtu.be/abc',
+    'https://youtube.com.evil.com/watch?v=1',
+    'https://youtube.com@evil.com/watch',
+  ])('refuses %s', (url) => expect(detectPlatform(url)).toBeNull());
+
+  it('Google review activity never carries a reward', () => {
+    expect(defaultActivity('GOOGLE_REVIEW', 2000).rewardPaise).toBe(0);
+    expect(defaultActivity('YOUTUBE', 2000)).toMatchObject({ rewardPaise: 2000, requiresEvidence: true, maxPerUser: 1 });
+  });
+
+  it('only allows https links of known platforms (no open redirect)', () => {
     for (const reelUrl of ['https://evil.com/reel/1', 'http://instagram.com/reel/1', 'javascript:alert(1)', 'https://instagram.com.evil.com/x']) {
       expect(createCampaignBody.safeParse({ ...base, reelUrl }).success).toBe(false);
     }

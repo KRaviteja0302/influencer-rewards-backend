@@ -1,23 +1,20 @@
 import { z } from 'zod';
 import { paginationQuery } from '../../utils/pagination';
 import { ACTIVITY_TYPES } from '../rewards/schema';
+import { detectPlatform } from './platform';
 
 export const CAMPAIGN_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED', 'REJECTED', 'COMPLETED', 'CANCELLED'] as const;
 
-/** Reel URLs are redirect targets of /c/:code, so they are restricted to Instagram (no open redirect). */
+/**
+ * Campaign link (field name kept from the Instagram-only version). It is the redirect target of
+ * /c/:code, so only Instagram, YouTube, Facebook and Google Maps / review links pass (no open redirect).
+ */
 export const reelUrlSchema = z
   .string()
   .trim()
   .url()
   .max(1000)
-  .refine((u) => {
-    try {
-      const url = new URL(u);
-      return url.protocol === 'https:' && /^(www\.)?(instagram\.com|instagr\.am)$/i.test(url.hostname);
-    } catch {
-      return false;
-    }
-  }, 'reelUrl must be an https://instagram.com/ link');
+  .refine((u) => detectPlatform(u) !== null, 'Use an https link from Instagram, YouTube, Facebook or Google Maps / Google review');
 
 export const activityInput = z
   .object({
@@ -49,7 +46,8 @@ export const DEFAULT_CAMPAIGN_DAYS = 30;
 /**
  * Create accepts either the full form (activities + dates) or the simple form:
  * `{ title, reelUrl, description?, rewardPaise, budgetPaise }` — dates default to
- * now → +30 days and a single "Engage with the reel" activity is created.
+ * now → +30 days and a single activity matching the link's platform is created.
+ * Google review links take no reward, budget or activities (see platform.ts).
  */
 export const createCampaignBody = z
   .object({

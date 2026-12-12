@@ -7,6 +7,7 @@ import * as ana from '../modules/analytics/schema';
 import * as aud from '../modules/audit/schema';
 import * as auth from '../modules/auth/schema';
 import * as ban from '../modules/banners/schema';
+import { CAMPAIGN_PLATFORMS } from '../modules/campaigns/platform';
 import * as camp from '../modules/campaigns/schema';
 import * as fraud from '../modules/fraud/schema';
 import * as inf from '../modules/influencers/schema';
@@ -116,6 +117,7 @@ const schemas: Record<string, JsonSchema> = {
   }),
   Campaign: obj({
     id: uuid, influencerId: uuid, title: str, description: str, instructions: nstr, imageUrl: nstr, reelUrl: str,
+    platform: { type: 'string', enum: [...CAMPAIGN_PLATFORMS], description: 'Recognised from reelUrl. GOOGLE_REVIEW campaigns never carry a reward' },
     status: { type: 'string', enum: [...camp.CAMPAIGN_STATUSES] }, rejectionReason: nstr, startDate: dt, endDate: dt, createdAt: dt,
     influencer: obj({ id: uuid, displayName: str, socialAccounts: arr(ref('SocialAccount')) }),
     budget: ref('Budget'), activities: arr(ref('Activity')), links: arr(ref('CampaignLink')),
@@ -126,7 +128,7 @@ const schemas: Record<string, JsonSchema> = {
   Submission: obj({
     id: uuid, campaignId: uuid, activityId: uuid, userId: uuid, status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
     note: nstr, instagramUsername: nstr, rewardPaise: int, rejectionReason: nstr, reviewedAt: ndt, createdAt: dt,
-    evidenceFiles: arr(ref('EvidenceFile')), activity: obj({ id: uuid, type: str, title: str }), campaign: obj({ id: uuid, title: str, imageUrl: nstr }),
+    evidenceFiles: arr(ref('EvidenceFile')), activity: obj({ id: uuid, type: str, title: str }), campaign: obj({ id: uuid, title: str, imageUrl: nstr, platform: { type: 'string', enum: [...CAMPAIGN_PLATFORMS] } }),
     duplicateEvidence: { type: 'boolean', description: 'admin views only' },
     user: { type: 'object', description: 'admin / influencer-owner views (phone masked for influencers)' },
     logs: arr(obj({ id: uuid, actorId: { ...uuid, nullable: true }, fromStatus: nstr, toStatus: str, note: nstr, createdAt: dt })),

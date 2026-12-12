@@ -17,9 +17,9 @@ import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins } from '../notifications/service';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
+import { defaultActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
 import type {
-  ActivityInput,
   CampaignSubmissionsQuery,
   CreateCampaignBody,
   ListCampaignsQuery,
@@ -53,7 +53,7 @@ export async function getOwnedCampaign(userId: string, campaignId: string) {
 
 // ───────────────────────────── Listing ─────────────────────────────
 
-/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget. */
+/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free). */
 export async function listPublic(query: ListCampaignsQuery) {
   await syncCampaignStatuses();
   const { skip, take } = skipTake(query);
@@ -61,7 +61,8 @@ export async function listPublic(query: ListCampaignsQuery) {
   const where = Prisma.sql`
     c.status IN ('ACTIVE'::"CampaignStatus", 'APPROVED'::"CampaignStatus")
     AND c.start_date <= now() AND c.end_date > now()
-    AND (b.total_paise - b.reserved_paise - b.spent_paise) > 0
+    AND ((b.total_paise - b.reserved_paise - b.spent_paise) > 0
+      OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0))
     ${search ? Prisma.sql`AND (c.title ILIKE ${search} OR c.description ILIKE ${search} OR i.display_name ILIKE ${search})` : Prisma.empty}`;
   const [ids, countRows] = await Promise.all([
     prisma.$queryRaw<{ id: string }[]>`
@@ -129,30 +130,23 @@ export async function listMine(userId: string, query: MineQuery) {
 
 // ───────────────────────────── Mutations ─────────────────────────────
 
-/** The single activity used by the simple campaign form. */
-function defaultActivity(rewardPaise: number): ActivityInput {
-  return {
-    type: 'CUSTOM',
-    title: 'Engage with the reel',
-    instructions: 'Open the reel, like / comment / share as the creator asks, then upload a screenshot as proof.',
-    rewardPaise,
-    requiresEvidence: true,
-    maxPerUser: 1,
-  };
-}
-
 export async function create(userId: string, body: CreateCampaignBody, actor: AuditContext) {
   const inf = await requireVerifiedInfluencer(userId);
-  const rewardPaise = body.rewardPaise ?? Number(await getConfig('campaign.defaultRewardPaise'));
-  const budgetPaise = body.budgetPaise ?? Number(await getConfig('campaign.defaultBudgetPaise'));
-  const activities = body.activities ?? [defaultActivity(rewardPaise)];
+  const platform = platformOf(body.reelUrl);
+  const rewardFree = isRewardFree(platform);
+  if (rewardFree && (body.rewardPaise !== undefined || body.budgetPaise !== undefined || body.activities)) {
+    throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
+  }
+  const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(await getConfig('campaign.defaultRewardPaise')));
+  const budgetPaise = rewardFree ? 0 : (body.budgetPaise ?? Number(await getConfig('campaign.defaultBudgetPaise')));
+  const activities = body.activities ?? [defaultActivity(platform, rewardPaise)];
   if (activities.some((a) => a.rewardPaise > budgetPaise)) {
     throw ApiError.validation('Reward per user must not exceed the total budget', [
       { path: 'budgetPaise', message: 'Reward per user must not exceed the total budget' },
     ]);
   }
-  const rules = await getRuleMap();
-  const evidence = validateActivitiesAgainstRules(activities, rules);
+  // Reward rules set min/max rewards, so they do not apply to reward-free review campaigns.
+  const evidence = rewardFree ? activities.map(() => true) : validateActivitiesAgainstRules(activities, await getRuleMap());
 
   const now = new Date();
   const startDate = body.startDate ?? now;
@@ -208,7 +202,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     action: autoApprove ? 'CAMPAIGN_CREATED_AUTO_APPROVED' : 'CAMPAIGN_CREATED',
     entityType: 'CAMPAIGN',
     entityId: campaign.id,
-    after: { title: campaign.title, status, budgetPaise, activities: activities.length },
+    after: { title: campaign.title, platform, status, budgetPaise, activities: activities.length },
   });
   void notifyAdmins('CAMPAIGNS_MANAGE', {
     type: 'CAMPAIGN',
@@ -226,6 +220,14 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
   const { campaign } = await getOwnedCampaign(userId, campaignId);
   if (!EDITABLE.includes(campaign.status)) {
     throw ApiError.conflict(`Campaign cannot be edited in status ${campaign.status}`);
+  }
+  const rewardFree = isRewardFree(platformOf(campaign.reelUrl));
+  if (body.reelUrl && isRewardFree(platformOf(body.reelUrl)) !== rewardFree) {
+    const message = 'A campaign cannot be changed to or from a Google review link. Please create a new campaign';
+    throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
+  }
+  if (rewardFree && (body.budgetPaise !== undefined || body.activities)) {
+    throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
   }
   const startDate = body.startDate ?? campaign.startDate;
   const endDate = body.endDate ?? campaign.endDate;

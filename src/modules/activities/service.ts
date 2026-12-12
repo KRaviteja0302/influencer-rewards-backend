@@ -81,16 +81,19 @@ export async function createSubmission(
       });
       if (count >= activity.maxPerUser) throw ApiError.conflict('You have already completed this activity the maximum number of times');
 
-      let nextBudget;
-      try {
-        nextBudget = reserveBudget(budget, reward);
-      } catch (err) {
-        if (err instanceof MoneyError && err.reason === 'INSUFFICIENT_BUDGET') {
-          throw ApiError.conflict('Campaign budget exhausted for this reward', { reason: 'INSUFFICIENT_BUDGET' });
+      let nextBudget = budget;
+      // Reward-free activities (Google reviews) never touch the budget or the wallet.
+      if (reward > 0n) {
+        try {
+          nextBudget = { ...budget, ...reserveBudget(budget, reward) };
+        } catch (err) {
+          if (err instanceof MoneyError && err.reason === 'INSUFFICIENT_BUDGET') {
+            throw ApiError.conflict('Campaign budget exhausted for this reward', { reason: 'INSUFFICIENT_BUDGET' });
+          }
+          throw err;
         }
-        throw err;
+        await saveBudget(tx, budget, nextBudget);
       }
-      await saveBudget(tx, budget, nextBudget);
 
       await tx.activitySubmission.create({
         data: {
@@ -112,19 +115,21 @@ export async function createSubmission(
       }
       await tx.verificationLog.create({ data: { submissionId, actorId: userId, fromStatus: null, toStatus: 'PENDING', note: 'Submitted' } });
 
-      const wallet = await lockWallet(tx, userId);
-      await applyLedgerOp(
-        tx,
-        wallet,
-        { kind: 'REWARD_PENDING', amount: reward },
-        {
-          key: ledgerKeys.submission(submissionId),
-          description: `Pending reward: ${activity.title} — ${campaign.title}`.slice(0, 500),
-          referenceType: 'SUBMISSION',
-          referenceId: submissionId,
-          createdById: userId,
-        },
-      );
+      if (reward > 0n) {
+        const wallet = await lockWallet(tx, userId);
+        await applyLedgerOp(
+          tx,
+          wallet,
+          { kind: 'REWARD_PENDING', amount: reward },
+          {
+            key: ledgerKeys.submission(submissionId),
+            description: `Pending reward: ${activity.title} — ${campaign.title}`.slice(0, 500),
+            referenceType: 'SUBMISSION',
+            referenceId: submissionId,
+            createdById: userId,
+          },
+        );
+      }
       await writeAudit(
         actor,
         {
@@ -229,16 +234,20 @@ export async function approve(id: string, note: string | undefined, actor: Audit
     const s = await tx.activitySubmission.findUniqueOrThrow({ where: { id }, include: { activity: { select: { title: true } }, campaign: { select: { title: true } } } });
     if (s.status !== 'PENDING') throw ApiError.conflict(`Submission already ${s.status}`);
 
-    const budget = await lockBudget(tx, s.campaignId);
-    await saveBudget(tx, budget, commitReservedBudget(budget, s.rewardPaise));
+    let walletAvailablePaise: bigint | null = null;
+    if (s.rewardPaise > 0n) {
+      const budget = await lockBudget(tx, s.campaignId);
+      await saveBudget(tx, budget, commitReservedBudget(budget, s.rewardPaise));
 
-    const wallet = await lockWallet(tx, s.userId);
-    const { wallet: after } = await applyLedgerOp(
-      tx,
-      wallet,
-      { kind: 'REWARD_APPROVE', amount: s.rewardPaise },
-      { key: ledgerKeys.submission(id), description: `Reward: ${s.activity.title} — ${s.campaign.title}`.slice(0, 500), referenceType: 'SUBMISSION', referenceId: id, createdById: reviewerId },
-    );
+      const wallet = await lockWallet(tx, s.userId);
+      const { wallet: after } = await applyLedgerOp(
+        tx,
+        wallet,
+        { kind: 'REWARD_APPROVE', amount: s.rewardPaise },
+        { key: ledgerKeys.submission(id), description: `Reward: ${s.activity.title} — ${s.campaign.title}`.slice(0, 500), referenceType: 'SUBMISSION', referenceId: id, createdById: reviewerId },
+      );
+      walletAvailablePaise = after.availablePaise;
+    }
     // Unique conversions.submission_id is a second guard against double credit.
     await tx.conversion.create({
       data: { campaignId: s.campaignId, activityId: s.activityId, userId: s.userId, submissionId: id, rewardPaise: s.rewardPaise },
@@ -252,16 +261,19 @@ export async function approve(id: string, note: string | undefined, actor: Audit
         entityType: 'SUBMISSION',
         entityId: id,
         before: { status: 'PENDING' },
-        after: { status: 'APPROVED', rewardPaise: s.rewardPaise, userId: s.userId, walletAvailablePaise: after.availablePaise, note: note ?? null },
+        after: { status: 'APPROVED', rewardPaise: s.rewardPaise, userId: s.userId, walletAvailablePaise, note: note ?? null },
       },
       tx,
     );
     return s;
   });
+  const paid = result.rewardPaise > 0n;
   notifyUserAsync(result.userId, {
-    type: 'REWARD',
-    title: 'Reward approved',
-    body: `${formatINR(result.rewardPaise)} for "${result.activity.title}" has been added to your wallet.`,
+    type: paid ? 'REWARD' : 'CAMPAIGN',
+    title: paid ? 'Reward approved' : 'Screenshot approved',
+    body: paid
+      ? `${formatINR(result.rewardPaise)} for "${result.activity.title}" has been added to your wallet.`
+      : `Your screenshot for "${result.activity.title}" was approved. Thank you!`,
     data: { submissionId: id },
   });
   return adminView(id);
@@ -274,16 +286,18 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
     const s = await tx.activitySubmission.findUniqueOrThrow({ where: { id }, include: { activity: { select: { title: true } } } });
     if (s.status !== 'PENDING') throw ApiError.conflict(`Submission already ${s.status}`);
 
-    const budget = await lockBudget(tx, s.campaignId);
-    await saveBudget(tx, budget, releaseReservedBudget(budget, s.rewardPaise));
+    if (s.rewardPaise > 0n) {
+      const budget = await lockBudget(tx, s.campaignId);
+      await saveBudget(tx, budget, releaseReservedBudget(budget, s.rewardPaise));
 
-    const wallet = await lockWallet(tx, s.userId);
-    await applyLedgerOp(
-      tx,
-      wallet,
-      { kind: 'REWARD_REJECT', amount: s.rewardPaise },
-      { key: ledgerKeys.submission(id), description: `Reward rejected: ${reason}`.slice(0, 500), referenceType: 'SUBMISSION', referenceId: id, createdById: reviewerId },
-    );
+      const wallet = await lockWallet(tx, s.userId);
+      await applyLedgerOp(
+        tx,
+        wallet,
+        { kind: 'REWARD_REJECT', amount: s.rewardPaise },
+        { key: ledgerKeys.submission(id), description: `Reward rejected: ${reason}`.slice(0, 500), referenceType: 'SUBMISSION', referenceId: id, createdById: reviewerId },
+      );
+    }
     await tx.activitySubmission.update({ where: { id }, data: { status: 'REJECTED', rejectionReason: reason, reviewedById: reviewerId, reviewedAt: new Date() } });
     await tx.verificationLog.create({ data: { submissionId: id, actorId: reviewerId, fromStatus: 'PENDING', toStatus: 'REJECTED', note: reason } });
     await writeAudit(
@@ -294,7 +308,7 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
     return s;
   });
   notifyUserAsync(result.userId, {
-    type: 'REWARD',
+    type: result.rewardPaise > 0n ? 'REWARD' : 'CAMPAIGN',
     title: 'Submission rejected',
     body: `Your submission for "${result.activity.title}" was rejected: ${reason}`,
     data: { submissionId: id },
