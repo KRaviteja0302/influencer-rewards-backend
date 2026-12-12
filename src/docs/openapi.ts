@@ -6,10 +6,12 @@ import * as adm from '../modules/admin/schema';
 import * as ana from '../modules/analytics/schema';
 import * as aud from '../modules/audit/schema';
 import * as auth from '../modules/auth/schema';
+import * as ban from '../modules/banners/schema';
 import * as camp from '../modules/campaigns/schema';
 import * as fraud from '../modules/fraud/schema';
 import * as inf from '../modules/influencers/schema';
 import * as notif from '../modules/notifications/schema';
+import * as pkg from '../modules/packages/schema';
 import * as pay from '../modules/payments/schema';
 import * as rew from '../modules/rewards/schema';
 import * as sup from '../modules/support/schema';
@@ -145,6 +147,13 @@ const schemas: Record<string, JsonSchema> = {
   Notification: obj({ id: uuid, type: { type: 'string', enum: ['SYSTEM', 'CAMPAIGN', 'REWARD', 'WALLET', 'VERIFICATION', 'WITHDRAWAL'] }, title: str, body: str, data: { type: 'object', nullable: true }, readAt: ndt, createdAt: dt }),
   FraudFlag: obj({ id: uuid, userId: { ...uuid, nullable: true }, entityType: str, entityId: nstr, reason: str, details: { type: 'object' }, severity: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] }, status: { type: 'string', enum: ['OPEN', 'REVIEWED', 'DISMISSED', 'ACTION_TAKEN'] }, reviewedById: nstr, reviewedAt: ndt, createdAt: dt }),
   RewardRule: obj({ id: uuid, activityType: { type: 'string', enum: [...rew.ACTIVITY_TYPES] }, defaultRewardPaise: int, minRewardPaise: int, maxRewardPaise: int, requiresEvidence: bool, isEnabled: bool }),
+  Package: obj({ id: uuid, name: str, tagline: nstr, pricePaise: int, durationDays: int, features: arr(str), badge: nstr, theme: { type: 'string', enum: [...pkg.PACKAGE_THEMES] }, sortOrder: int, isActive: bool, createdAt: dt, updatedAt: dt }),
+  PackageRequest: obj({
+    id: uuid, packageId: { ...uuid, nullable: true }, packageName: str, pricePaise: int, durationDays: int,
+    status: { type: 'string', enum: [...pkg.PACKAGE_REQUEST_STATUSES, 'EXPIRED'] }, rejectionReason: nstr,
+    reviewedAt: ndt, startsAt: ndt, endsAt: ndt, createdAt: dt, user: { type: 'object', description: 'admin views only' },
+  }),
+  Banner: obj({ id: uuid, platform: { type: 'string', enum: [...ban.BANNER_PLATFORMS] }, title: str, subtitle: nstr, imageUrl: nstr, linkUrl: nstr, sortOrder: int, isActive: bool, createdAt: dt, updatedAt: dt }),
   AuditLog: obj({ id: uuid, actorId: nstr, actorRole: nstr, action: str, entityType: str, entityId: nstr, before: {}, after: {}, ip: nstr, userAgent: nstr, createdAt: dt, actor: { type: 'object', nullable: true } }),
   ConfigEntry: obj({ key: str, value: {}, description: nstr }),
   Tokens: obj({ accessToken: str, refreshToken: str }),
@@ -210,6 +219,11 @@ const E: Endpoint[] = [
   { method: 'get', path: '/wallet', tag: 'Wallet', summary: 'My wallet', access: 'auth', response: ref('Wallet') },
   { method: 'get', path: '/wallet/transactions', tag: 'Wallet', summary: 'My ledger', access: 'auth', query: txn.listTransactionsQuery, response: arr(ref('WalletTxn')), paginated: true },
   { method: 'get', path: '/rewards/rules', tag: 'Wallet', summary: 'Reward rules (limits for campaign activities)', access: 'auth', response: arr(ref('RewardRule')) },
+  // Packages & banners
+  { method: 'get', path: '/packages', tag: 'Packages', summary: 'Packages on sale', access: 'auth', response: arr(ref('Package')) },
+  { method: 'get', path: '/packages/me', tag: 'Packages', summary: 'My running package and latest request', access: 'auth', response: obj({ active: { ...ref('PackageRequest'), nullable: true }, latest: { ...ref('PackageRequest'), nullable: true } }) },
+  { method: 'post', path: '/packages/{id}/select', tag: 'Packages', summary: 'Choose a package (waits for admin approval)', access: 'auth', response: ref('PackageRequest'), status: 201 },
+  { method: 'get', path: '/banners', tag: 'Packages', summary: 'Banners for the influencer home screen', access: 'auth', response: arr(ref('Banner')) },
   // Withdrawals
   { method: 'post', path: '/withdrawals', tag: 'Withdrawals', summary: 'Request withdrawal (available → locked)', access: 'auth', idempotent: true, body: wd.createWithdrawalBody, response: ref('Withdrawal'), status: 201 },
   { method: 'get', path: '/withdrawals/mine', tag: 'Withdrawals', summary: 'My withdrawals', access: 'auth', query: wd.myWithdrawalsQuery, response: arr(ref('Withdrawal')), paginated: true },
@@ -250,6 +264,17 @@ const E: Endpoint[] = [
   { method: 'patch', path: '/admin/fraud-flags/{id}', tag: 'Admin: Fraud', summary: 'Update fraud flag', access: 'ADMIN', permission: 'FRAUD_MANAGE', body: fraud.updateFraudBody, response: ref('FraudFlag') },
   { method: 'get', path: '/admin/reward-rules', tag: 'Admin: Config', summary: 'Reward rules', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: arr(ref('RewardRule')) },
   { method: 'put', path: '/admin/reward-rules/{activityType}', tag: 'Admin: Config', summary: 'Update reward rule', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: rew.updateRewardRuleBody, response: ref('RewardRule') },
+  { method: 'get', path: '/admin/packages', tag: 'Admin: Packages', summary: 'All packages', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: arr(ref('Package')) },
+  { method: 'post', path: '/admin/packages', tag: 'Admin: Packages', summary: 'Create package', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: pkg.packageBody, response: ref('Package'), status: 201 },
+  { method: 'put', path: '/admin/packages/{id}', tag: 'Admin: Packages', summary: 'Replace package', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: pkg.packageBody, response: ref('Package') },
+  { method: 'delete', path: '/admin/packages/{id}', tag: 'Admin: Packages', summary: 'Delete package', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: obj({ deleted: bool }) },
+  { method: 'get', path: '/admin/banners', tag: 'Admin: Packages', summary: 'All banners', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: arr(ref('Banner')) },
+  { method: 'post', path: '/admin/banners', tag: 'Admin: Packages', summary: 'Create banner', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: ban.bannerBody, response: ref('Banner'), status: 201 },
+  { method: 'put', path: '/admin/banners/{id}', tag: 'Admin: Packages', summary: 'Replace banner', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: ban.bannerBody, response: ref('Banner') },
+  { method: 'delete', path: '/admin/banners/{id}', tag: 'Admin: Packages', summary: 'Delete banner', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: obj({ deleted: bool }) },
+  { method: 'get', path: '/admin/package-requests', tag: 'Admin: Packages', summary: 'Package requests', access: 'ADMIN', permission: 'CONFIG_MANAGE', query: pkg.packageRequestsQuery, response: arr(ref('PackageRequest')), paginated: true },
+  { method: 'post', path: '/admin/package-requests/{id}/approve', tag: 'Admin: Packages', summary: 'Activate a requested package', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: ref('PackageRequest') },
+  { method: 'post', path: '/admin/package-requests/{id}/reject', tag: 'Admin: Packages', summary: 'Reject a package request', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: pkg.rejectPackageRequestBody, response: ref('PackageRequest') },
   { method: 'get', path: '/admin/config', tag: 'Admin: Config', summary: 'System config', access: 'ADMIN', permission: 'CONFIG_MANAGE', response: arr(ref('ConfigEntry')) },
   { method: 'put', path: '/admin/config/{key}', tag: 'Admin: Config', summary: 'Set config value', access: 'ADMIN', permission: 'CONFIG_MANAGE', body: adm.configValueBody, response: ref('ConfigEntry') },
   { method: 'post', path: '/admin/notifications/broadcast', tag: 'Admin: Notifications', summary: 'Broadcast notification', access: 'ADMIN', permission: 'NOTIFICATIONS_MANAGE', body: notif.broadcastBody, response: obj({ sent: int }) },

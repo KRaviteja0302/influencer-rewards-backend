@@ -160,6 +160,7 @@ model User {
   conversions         Conversion[]
   activitySubmissions ActivitySubmission[]
   withdrawals         Withdrawal[]
+  packageRequests     PackageRequest[]
   notifications       Notification[]
   fraudFlags          FraudFlag[]          @relation("FlaggedUser")
   auditLogs           AuditLog[]           @relation("Actor")
@@ -630,4 +631,84 @@ model SystemConfig {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   @@map("system_configs")
+}
+
+// ───────────────────────────── Packages & banners ─────────────────────────────
+
+enum PackageRequestStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  CANCELLED
+}
+
+enum BannerPlatform {
+  GOOGLE_REVIEW
+  YOUTUBE
+  FACEBOOK
+  INSTAGRAM_REELS
+  GENERAL
+}
+
+/// Plans shown as swipeable cards in the app. Managed from the admin panel.
+model Package {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(60)
+  tagline      String?  @db.VarChar(140)
+  pricePaise   BigInt   @map("price_paise")
+  durationDays Int      @map("duration_days")
+  features     String[]
+  badge        String?  @db.VarChar(24)
+  theme        String   @default("VIOLET") @db.VarChar(20)
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  requests PackageRequest[]
+
+  @@index([isActive, sortOrder])
+  @@map("packages")
+}
+
+/// A user choosing a package. Name, price and duration are copied so later edits do not change it.
+model PackageRequest {
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @map("user_id") @db.Uuid
+  packageId       String?              @map("package_id") @db.Uuid
+  packageName     String               @map("package_name") @db.VarChar(60)
+  pricePaise      BigInt               @map("price_paise")
+  durationDays    Int                  @map("duration_days")
+  status          PackageRequestStatus @default(PENDING)
+  rejectionReason String?              @map("rejection_reason")
+  reviewedById    String?              @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime?            @map("reviewed_at")
+  startsAt        DateTime?            @map("starts_at")
+  endsAt          DateTime?            @map("ends_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  package Package? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("package_requests")
+}
+
+/// Scrolling banners on the influencer home screen. Managed from the admin panel.
+model Banner {
+  id        String         @id @default(uuid()) @db.Uuid
+  platform  BannerPlatform
+  title     String         @db.VarChar(80)
+  subtitle  String?        @db.VarChar(160)
+  imageUrl  String?        @map("image_url")
+  linkUrl   String?        @map("link_url")
+  sortOrder Int            @default(0) @map("sort_order")
+  isActive  Boolean        @default(true) @map("is_active")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  @@index([isActive, sortOrder])
+  @@map("banners")
 }

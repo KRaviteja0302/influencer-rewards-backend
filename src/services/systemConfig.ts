@@ -91,7 +91,7 @@ export function invalidateConfigCache(key?: string) {
 }
 
 export async function listConfigs() {
-  const rows = await prisma.systemConfig.findMany({ orderBy: { key: 'asc' } });
+  const rows = await prisma.systemConfig.findMany({ where: { NOT: { key: { startsWith: 'seed.' } } }, orderBy: { key: 'asc' } });
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const out = rows.map((r) => ({ key: r.key, value: r.value, description: r.description ?? CONFIG_DESCRIPTIONS[r.key] ?? null, updatedAt: r.updatedAt }));
   // Include known keys not yet persisted so admins can see effective defaults.
