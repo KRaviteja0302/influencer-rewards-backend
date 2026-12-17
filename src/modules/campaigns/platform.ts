@@ -85,6 +85,22 @@ const DEFAULT_ACTIVITY: Record<CampaignPlatform, { title: string; instructions: 
   },
 };
 
+/**
+ * Paid task on Google campaigns that is NOT a review: the user visits the place and sends a photo.
+ * The reward is for the visit only, so no one is paid to write a review.
+ */
+export function googleVisitActivity(rewardPaise: number): ActivityInput {
+  return {
+    type: 'CUSTOM',
+    title: 'Visit the place and send a photo',
+    instructions:
+      'Go to the place and send a photo taken there (the name board or inside). You are paid for the visit. Writing a review is your free choice and is not paid.',
+    rewardPaise,
+    requiresEvidence: true,
+    maxPerUser: 1,
+  };
+}
+
 /** The single activity used by the simple campaign form. */
 export function defaultActivity(platform: CampaignPlatform, rewardPaise: number): ActivityInput {
   return {

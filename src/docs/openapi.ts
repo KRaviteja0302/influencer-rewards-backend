@@ -238,7 +238,7 @@ const E: Endpoint[] = [
   // Admin
   { method: 'get', path: '/admin/dashboard', tag: 'Admin', summary: 'Admin dashboard', access: 'ADMIN', permission: 'REPORTS_VIEW', response: { type: 'object' } },
   { method: 'get', path: '/admin/users', tag: 'Admin: Users', summary: 'List users (+ wallet)', access: 'ADMIN', permission: 'USERS_MANAGE', query: adm.adminUsersQuery, response: arr(ref('User')), paginated: true },
-  { method: 'get', path: '/admin/users/{id}', tag: 'Admin: Users', summary: 'User detail + wallet + recent txns', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('User') },
+  { method: 'get', path: '/admin/users/{id}', tag: 'Admin: Users', summary: 'User detail + wallet + recent txns + earningsByApp [{ platform, earnedPaise, pendingPaise, approvedCount }]', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('User') },
   { method: 'patch', path: '/admin/users/{id}/status', tag: 'Admin: Users', summary: 'Suspend / reactivate', access: 'ADMIN', permission: 'USERS_MANAGE', body: adm.userStatusBody, response: ref('User') },
   { method: 'post', path: '/admin/users/{id}/delete', tag: 'Admin: Users', summary: 'Anonymise & delete', access: 'ADMIN', permission: 'USERS_MANAGE', body: adm.deleteUserBody, response: empty },
   { method: 'get', path: '/admin/influencers', tag: 'Admin: Influencers', summary: 'List influencers', access: 'ADMIN', permission: 'INFLUENCERS_MANAGE', query: inf.adminInfluencersQuery, response: arr(ref('Influencer')), paginated: true },

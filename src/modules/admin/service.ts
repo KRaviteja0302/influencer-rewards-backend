@@ -8,6 +8,7 @@ import { pageMeta, skipTake } from '../../utils/pagination';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { hashPassword, revokeAllSessions } from '../auth/service';
 import { notifyUserAsync } from '../notifications/service';
+import { CAMPAIGN_PLATFORMS, platformOf } from '../campaigns/platform';
 import { recentForUser } from '../transactions/service';
 import type { AdminUsersQuery, CreateAdminBody, UpdateAdminBody } from './schema';
 
@@ -51,6 +52,7 @@ export async function getUser(id: string) {
     prisma.fraudFlag.count({ where: { userId: id, status: 'OPEN' } }),
     prisma.clickEvent.count({ where: { userId: id } }),
   ]);
+  const earningsByApp = await earningsByAppForUser(id);
   return {
     ...userDTO(u),
     lastLoginAt: u.lastLoginAt,
@@ -62,7 +64,33 @@ export async function getUser(id: string) {
     withdrawalsCount,
     openFraudFlags,
     clicksCount,
+    earningsByApp,
   };
+}
+
+/** Money a user got (approved) and is waiting for (pending), per app. */
+async function earningsByAppForUser(userId: string) {
+  const groups = await prisma.activitySubmission.groupBy({
+    by: ['campaignId', 'status'],
+    where: { userId, status: { in: ['APPROVED', 'PENDING'] } },
+    _sum: { rewardPaise: true },
+    _count: { _all: true },
+  });
+  const campaigns = await prisma.campaign.findMany({
+    where: { id: { in: [...new Set(groups.map((g) => g.campaignId))] } },
+    select: { id: true, reelUrl: true },
+  });
+  const platformById = new Map(campaigns.map((c) => [c.id, platformOf(c.reelUrl)]));
+  const out = new Map(CAMPAIGN_PLATFORMS.map((p) => [p, { platform: p, earnedPaise: 0, pendingPaise: 0, approvedCount: 0 }]));
+  for (const g of groups) {
+    const row = out.get(platformById.get(g.campaignId) ?? 'INSTAGRAM')!;
+    const sum = Number(g._sum.rewardPaise ?? 0n);
+    if (g.status === 'APPROVED') {
+      row.earnedPaise += sum;
+      row.approvedCount += g._count._all;
+    } else row.pendingPaise += sum;
+  }
+  return [...out.values()];
 }
 
 async function assertCanManage(targetId: string, actor: Express.AuthUser) {

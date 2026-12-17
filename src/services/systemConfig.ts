@@ -7,7 +7,10 @@ import { ApiError } from '../utils/ApiError';
 export const CONFIG_DEFAULTS = {
   'campaign.autoApprove': true as boolean,
   'campaign.defaultRewardPaise': 1_000,
-  'campaign.rewardsPaise': { INSTAGRAM: 1_000, YOUTUBE: 1_000, FACEBOOK: 1_000 } as Record<'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK', number>,
+  'campaign.rewardsPaise': { INSTAGRAM: 1_000, YOUTUBE: 1_000, FACEBOOK: 1_000, GOOGLE_VISIT: 1_000 } as Record<
+    'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_VISIT',
+    number
+  >,
   'campaign.defaultBudgetPaise': 100_000,
   'campaign.feesPaise': { INSTAGRAM: 10_000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 10_000 } as Record<'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW', number>,
   'payment.receiver': { upiId: '', payeeName: '', bankDetails: '' },
@@ -37,7 +40,8 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
   'campaign.autoApprove': z.boolean(),
   'campaign.defaultRewardPaise': z.number().int().min(100).max(100_000),
   'campaign.rewardsPaise': z
-    .object({ INSTAGRAM: rewardPaise, YOUTUBE: rewardPaise, FACEBOOK: rewardPaise })
+    // GOOGLE_VISIT: paid visit-photo task on Google campaigns; 0 = no visit task.
+    .object({ INSTAGRAM: rewardPaise, YOUTUBE: rewardPaise, FACEBOOK: rewardPaise, GOOGLE_VISIT: z.number().int().min(0).max(100_000) })
     .strict(),
   'campaign.defaultBudgetPaise': z.number().int().min(100),
   'campaign.feesPaise': z
@@ -68,7 +72,7 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.autoApprove':
     'true: campaigns from VERIFIED influencers go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
-  'campaign.rewardsPaise': 'Reward paid to each user per app for new campaigns, in paise (₹10 = 1000). Allowed ₹1–₹1,000. Google reviews are never paid.',
+  'campaign.rewardsPaise': 'Reward paid to each user per app for new campaigns, in paise (₹10 = 1000). Allowed ₹1–₹1,000. GOOGLE_VISIT pays for a visit photo on Google campaigns (0 = off); Google reviews themselves are never paid.',
   'campaign.defaultRewardPaise': 'Not used any more (see campaign.rewardsPaise). Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',

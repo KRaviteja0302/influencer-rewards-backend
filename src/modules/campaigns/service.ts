@@ -21,7 +21,7 @@ import { lockRow } from '../wallet/ledger';
 import { chargeCampaignFee, getFees, PLATFORM_NAMES, refundCampaignFee } from './fees';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
-import { defaultActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
+import { defaultActivity, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
 import type {
   CampaignSubmissionsQuery,
@@ -156,10 +156,18 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   const adminReward = body.rewardPaise === undefined && !body.activities;
   const rewards = (await getConfig('campaign.rewardsPaise')) as Record<string, number>;
   const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise'))));
+  // Google: the review is never paid; a separate visit-photo task can be (admin setting).
+  const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;
+  const defaultBudget = Number(await getConfig('campaign.defaultBudgetPaise'));
   const budgetPaise = rewardFree
-    ? 0
-    : (body.budgetPaise ?? Math.max(Number(await getConfig('campaign.defaultBudgetPaise')), rewardPaise));
-  const activities = body.activities ?? [defaultActivity(platform, rewardPaise)];
+    ? visitPaise > 0
+      ? Math.max(defaultBudget, visitPaise)
+      : 0
+    : (body.budgetPaise ?? Math.max(defaultBudget, rewardPaise));
+  const activities = body.activities ?? [
+    defaultActivity(platform, rewardPaise),
+    ...(visitPaise > 0 ? [googleVisitActivity(visitPaise)] : []),
+  ];
   if (activities.some((a) => a.rewardPaise > budgetPaise)) {
     throw ApiError.validation('Reward per user must not exceed the total budget', [
       { path: 'budgetPaise', message: 'Reward per user must not exceed the total budget' },
