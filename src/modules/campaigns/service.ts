@@ -152,8 +152,13 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   if (rewardFree && (body.rewardPaise !== undefined || body.budgetPaise !== undefined || body.activities)) {
     throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
   }
-  const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(await getConfig('campaign.defaultRewardPaise')));
-  const budgetPaise = rewardFree ? 0 : (body.budgetPaise ?? Number(await getConfig('campaign.defaultBudgetPaise')));
+  // Simple form (title + link): the admin sets the reward per app in the web panel.
+  const adminReward = body.rewardPaise === undefined && !body.activities;
+  const rewards = (await getConfig('campaign.rewardsPaise')) as Record<string, number>;
+  const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise'))));
+  const budgetPaise = rewardFree
+    ? 0
+    : (body.budgetPaise ?? Math.max(Number(await getConfig('campaign.defaultBudgetPaise')), rewardPaise));
   const activities = body.activities ?? [defaultActivity(platform, rewardPaise)];
   if (activities.some((a) => a.rewardPaise > budgetPaise)) {
     throw ApiError.validation('Reward per user must not exceed the total budget', [
@@ -161,7 +166,8 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     ]);
   }
   // Reward rules set min/max rewards, so they do not apply to reward-free review campaigns.
-  const evidence = rewardFree ? activities.map(() => true) : validateActivitiesAgainstRules(activities, await getRuleMap());
+  // The admin's own reward setting is not limited by the reward rules (those limit influencer-chosen rewards).
+  const evidence = rewardFree || adminReward ? activities.map(() => true) : validateActivitiesAgainstRules(activities, await getRuleMap());
 
   const now = new Date();
   const startDate = body.startDate ?? now;
