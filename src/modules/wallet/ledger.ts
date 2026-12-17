@@ -150,7 +150,7 @@ export async function saveBudget(tx: Tx, b: LockedBudget, next: BudgetState) {
 }
 
 /** Locks a row by id in the given whitelisted table. Returns false if not found. */
-export async function lockRow(tx: Tx, table: 'activity_submissions' | 'withdrawals' | 'campaigns', id: string): Promise<boolean> {
+export async function lockRow(tx: Tx, table: 'activity_submissions' | 'withdrawals' | 'campaigns' | 'wallet_topups', id: string): Promise<boolean> {
   let rows: { id: string }[];
   switch (table) {
     case 'activity_submissions':
@@ -161,6 +161,9 @@ export async function lockRow(tx: Tx, table: 'activity_submissions' | 'withdrawa
       break;
     case 'campaigns':
       rows = await tx.$queryRaw`SELECT id FROM campaigns WHERE id = ${id}::uuid FOR UPDATE`;
+      break;
+    case 'wallet_topups':
+      rows = await tx.$queryRaw`SELECT id FROM wallet_topups WHERE id = ${id}::uuid FOR UPDATE`;
       break;
   }
   return rows.length === 1;

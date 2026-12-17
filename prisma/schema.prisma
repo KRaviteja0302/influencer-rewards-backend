@@ -76,6 +76,13 @@ enum WalletTxnSource {
   ADJUSTMENT
   CAMPAIGN_FUNDING
   CAMPAIGN_REFUND
+  TOPUP
+}
+
+enum TopupStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 enum WithdrawalStatus {
@@ -161,6 +168,7 @@ model User {
   activitySubmissions ActivitySubmission[]
   withdrawals         Withdrawal[]
   packageRequests     PackageRequest[]
+  walletTopups        WalletTopup[]
   notifications       Notification[]
   fraudFlags          FraudFlag[]          @relation("FlaggedUser")
   auditLogs           AuditLog[]           @relation("Actor")
@@ -283,6 +291,8 @@ model Campaign {
   reelUrl         String         @map("reel_url")
   status          CampaignStatus @default(PENDING_APPROVAL)
   rejectionReason String?        @map("rejection_reason")
+  /// Price taken from the influencer's wallet for this campaign (0 after a refund).
+  feePaise        BigInt         @default(0) @map("fee_paise")
   startDate       DateTime       @map("start_date")
   endDate         DateTime       @map("end_date")
   approvedAt      DateTime?      @map("approved_at")
@@ -504,6 +514,29 @@ model WalletTransaction {
   @@index([walletId, createdAt])
   @@index([referenceType, referenceId])
   @@map("wallet_transactions")
+}
+
+/// Money an influencer adds to their wallet. They pay by UPI / bank, then an admin checks the UTR and approves.
+model WalletTopup {
+  id              String      @id @default(uuid()) @db.Uuid
+  userId          String      @map("user_id") @db.Uuid
+  amountPaise     BigInt      @map("amount_paise")
+  /// Bank reference (UTR / UPI transaction ID) the influencer copied from their payment app.
+  utr             String      @db.VarChar(40)
+  screenshotUrl   String?     @map("screenshot_url")
+  status          TopupStatus @default(PENDING)
+  rejectionReason String?     @map("rejection_reason")
+  reviewedById    String?     @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime?   @map("reviewed_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([utr])
+  @@map("wallet_topups")
 }
 
 model RewardRule {

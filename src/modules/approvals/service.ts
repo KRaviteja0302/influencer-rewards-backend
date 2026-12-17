@@ -9,6 +9,8 @@ import { writeAudit, type AuditContext } from '../audit/service';
 import { canTransition, computeAutoStatus, syncCampaignStatuses, syncOne } from '../campaigns/status';
 import { notifyUserAsync } from '../notifications/service';
 import { lockBudget, lockRow } from '../wallet/ledger';
+import { refundCampaignFee } from '../campaigns/fees';
+import { formatINR } from '../../lib/money';
 import type { AdminCampaignsQuery } from './schema';
 
 async function load(id: string) {
@@ -78,10 +80,12 @@ export async function approve(id: string, actor: AuditContext) {
 
 export async function reject(id: string, reason: string, actor: AuditContext) {
   const { campaign } = await transition(id, 'REJECTED', actor, { rejectionReason: reason }, 'CAMPAIGN_REJECTED');
+  // The campaign never reached users, so the price goes back to the wallet.
+  const refund = await withTx((tx) => refundCampaignFee(tx, id, actor.actorId ?? null));
   notifyUserAsync(campaign.influencer.userId, {
     type: 'CAMPAIGN',
     title: 'Campaign rejected',
-    body: `"${campaign.title}" was rejected: ${reason}. You can edit and re-submit it.`,
+    body: `"${campaign.title}" was rejected: ${reason}.${refund ? ` ${formatINR(refund.amountPaise)} is back in your wallet.` : ''} You can edit and re-submit it.`,
     data: { campaignId: id },
   });
   return get(id);
@@ -89,6 +93,16 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
 
 export async function setStatus(id: string, status: 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED', actor: AuditContext) {
   const { campaign } = await transition(id, status, actor, {}, `CAMPAIGN_STATUS_${status}`);
+  // Cancelled before it was ever approved: the price goes back to the wallet.
+  const refund = status === 'CANCELLED' ? await withTx((tx) => refundCampaignFee(tx, id, actor.actorId ?? null)) : null;
+  if (refund) {
+    notifyUserAsync(refund.userId, {
+      type: 'WALLET',
+      title: `${formatINR(refund.amountPaise)} back in your wallet`,
+      body: `"${refund.title}" was cancelled before it went live, so the money was returned.`,
+      data: { campaignId: id },
+    });
+  }
   notifyUserAsync(campaign.influencer.userId, {
     type: 'CAMPAIGN',
     title: 'Campaign status changed',

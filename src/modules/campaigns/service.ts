@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { Prisma, type CampaignStatus } from '@prisma/client';
+import { formatINR } from '../../lib/money';
 import { isUniqueViolation, prisma, withTx } from '../../lib/prisma';
 import { storeImage } from '../../lib/storage';
 import { getConfig } from '../../services/systemConfig';
@@ -14,8 +16,9 @@ import { ApiError } from '../../utils/ApiError';
 import { pageMeta, skipTake } from '../../utils/pagination';
 import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
-import { notifyAdmins } from '../notifications/service';
-import { coveredByPackage, isHiddenByPackage, OPEN_STATUSES, reserveCampaignPlace } from '../packages/limits';
+import { notifyAdmins, notifyUserAsync } from '../notifications/service';
+import { lockRow } from '../wallet/ledger';
+import { chargeCampaignFee, getFees, PLATFORM_NAMES, refundCampaignFee } from './fees';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
@@ -54,7 +57,7 @@ export async function getOwnedCampaign(userId: string, campaignId: string) {
 
 // ───────────────────────────── Listing ─────────────────────────────
 
-/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free) and covered by the influencer's package. */
+/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free). */
 export async function listPublic(query: ListCampaignsQuery) {
   await syncCampaignStatuses();
   const { skip, take } = skipTake(query);
@@ -62,7 +65,6 @@ export async function listPublic(query: ListCampaignsQuery) {
   const where = Prisma.sql`
     c.status IN ('ACTIVE'::"CampaignStatus", 'APPROVED'::"CampaignStatus")
     AND c.start_date <= (now() AT TIME ZONE 'UTC') AND c.end_date > (now() AT TIME ZONE 'UTC')
-    AND ${coveredByPackage}
     AND ((b.total_paise - b.reserved_paise - b.spent_paise) > 0
       OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0))
     ${search ? Prisma.sql`AND (c.title ILIKE ${search} OR c.description ILIKE ${search} OR i.display_name ILIKE ${search})` : Prisma.empty}`;
@@ -99,17 +101,13 @@ export async function getById(id: string, user: Express.AuthUser) {
   }
   if (!isAdmin && !isOwner && !PUBLIC_VISIBLE_STATUSES.includes(campaign.status)) throw ApiError.notFound('Campaign not found');
 
-  const hiddenByPackage = await isHiddenByPackage(campaign);
   const dto = campaignDTO(campaign, { includeLinks: isAdmin || isOwner, publicView: !isAdmin && !isOwner });
-  if (isAdmin || isOwner) dto.hiddenByPackage = hiddenByPackage;
   if (!isAdmin && !isOwner) {
     const progress = await prisma.activitySubmission.groupBy({
       by: ['activityId', 'status'],
       where: { campaignId: id, userId: user.id },
       _count: { _all: true },
     });
-    // People who already took part can still open it to see their result.
-    if (hiddenByPackage && progress.length === 0) throw ApiError.notFound('Campaign not found');
     dto.myProgress = progress.map((p) => ({ activityId: p.activityId, submissionStatus: p.status, count: p._count._all }));
   }
   return dto;
@@ -132,6 +130,17 @@ export async function listMine(userId: string, query: MineQuery) {
     data: rows.map((c) => ({ ...campaignDTO(c, { includeLinks: true }), stats: stats.get(c.id) })),
     meta: pageMeta(query, total),
   };
+}
+
+/** Price per link for each app, plus the influencer's spendable wallet balance. */
+export async function fees(user: Express.AuthUser) {
+  const feesPaise = await getFees();
+  let availablePaise: number | null = null;
+  if (user.role === 'INFLUENCER') {
+    const w = await prisma.wallet.findUnique({ where: { userId: user.id }, select: { availablePaise: true } });
+    availablePaise = Number(w?.availablePaise ?? 0n);
+  }
+  return { feesPaise, availablePaise };
 }
 
 // ───────────────────────────── Mutations ─────────────────────────────
@@ -167,12 +176,14 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   const status: CampaignStatus = autoApprove ? (startDate <= now ? 'ACTIVE' : 'APPROVED') : 'PENDING_APPROVAL';
 
   let campaign;
+  let feePaise = 0n;
   for (let attempt = 0; ; attempt++) {
     try {
       campaign = await withTx(async (tx) => {
-        await reserveCampaignPlace(tx, userId);
-        return tx.campaign.create({
+        const id = crypto.randomUUID();
+        await tx.campaign.create({
           data: {
+            id,
             influencerId: inf.id,
             title: body.title,
             description: body.description ?? '',
@@ -197,8 +208,10 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
             // Every campaign gets a tracking link right away so it can be shared.
             links: { create: { code: generateLinkCode(), label: 'Default' } },
           },
-          include: campaignIncludeWithLinks,
         });
+        // The price for this link is taken from the wallet before the campaign reaches users.
+        feePaise = await chargeCampaignFee(tx, { userId, campaignId: id, title: body.title, platform });
+        return tx.campaign.findUniqueOrThrow({ where: { id }, include: campaignIncludeWithLinks });
       });
       break;
     } catch (err) {
@@ -211,8 +224,18 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     action: autoApprove ? 'CAMPAIGN_CREATED_AUTO_APPROVED' : 'CAMPAIGN_CREATED',
     entityType: 'CAMPAIGN',
     entityId: campaign.id,
-    after: { title: campaign.title, platform, status, budgetPaise, activities: activities.length },
+    after: { title: campaign.title, platform, status, budgetPaise, feePaise, activities: activities.length },
   });
+  if (feePaise > 0n) {
+    notifyUserAsync(userId, {
+      type: 'WALLET',
+      title: `${formatINR(feePaise)} taken from your wallet`,
+      body: autoApprove
+        ? `"${campaign.title}" is live for users now.`
+        : `"${campaign.title}" is waiting for admin approval. If it is rejected, the money comes back.`,
+      data: { campaignId: campaign.id },
+    });
+  }
   void notifyAdmins('CAMPAIGNS_MANAGE', {
     type: 'CAMPAIGN',
     title: autoApprove ? 'New campaign published' : 'Campaign awaiting approval',
@@ -230,9 +253,11 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
   if (!EDITABLE.includes(campaign.status)) {
     throw ApiError.conflict(`Campaign cannot be edited in status ${campaign.status}`);
   }
-  const rewardFree = isRewardFree(platformOf(campaign.reelUrl));
-  if (body.reelUrl && isRewardFree(platformOf(body.reelUrl)) !== rewardFree) {
-    const message = 'A campaign cannot be changed to or from a Google review link. Please create a new campaign';
+  const platform = platformOf(campaign.reelUrl);
+  const rewardFree = isRewardFree(platform);
+  if (body.reelUrl && platformOf(body.reelUrl) !== platform) {
+    // The price depends on the app, so a campaign keeps its app.
+    const message = `This campaign is for a ${PLATFORM_NAMES[platform]} link. For another app, please create a new campaign`;
     throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
   }
   if (rewardFree && (body.budgetPaise !== undefined || body.activities)) {
@@ -255,9 +280,15 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
     throw ApiError.validation('Each activity reward must be ≤ budgetPaise');
   }
 
-  const updated = await prisma.$transaction(async (tx) => {
-    // Re-sending a rejected campaign takes a place again.
-    if (!OPEN_STATUSES.includes(campaign.status)) await reserveCampaignPlace(tx, userId);
+  let feePaise = 0n;
+  const updated = await withTx(async (tx) => {
+    // A rejected campaign got its money back, so re-sending it is charged again.
+    if (campaign.status === 'REJECTED') {
+      await lockRow(tx, 'campaigns', campaignId);
+      const fresh = await tx.campaign.findUniqueOrThrow({ where: { id: campaignId }, select: { status: true, feePaise: true } });
+      if (fresh.status !== 'REJECTED') throw ApiError.conflict('Campaign status changed, please retry');
+      if (fresh.feePaise === 0n) feePaise = await chargeCampaignFee(tx, { userId, campaignId, title: body.title ?? campaign.title, platform });
+    }
     if (body.budgetPaise !== undefined) {
       const b = campaign.budget;
       if (b && budgetPaise < b.reservedPaise + b.spentPaise) throw ApiError.conflict('Budget cannot be lower than reserved + spent');
@@ -304,6 +335,14 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
     before: { status: campaign.status, title: campaign.title, budgetPaise: campaign.budget?.totalPaise },
     after: { status: updated.status, fields: Object.keys(body) },
   });
+  if (feePaise > 0n) {
+    notifyUserAsync(userId, {
+      type: 'WALLET',
+      title: `${formatINR(feePaise)} taken from your wallet`,
+      body: `"${updated.title}" was sent again for admin approval.`,
+      data: { campaignId },
+    });
+  }
   if (campaign.status !== 'PENDING_APPROVAL') {
     void notifyAdmins('CAMPAIGNS_MANAGE', {
       type: 'CAMPAIGN',
@@ -323,14 +362,25 @@ async function ownerTransition(userId: string, campaignId: string, action: 'paus
   else {
     if (campaign.status !== 'PAUSED') throw ApiError.conflict(`Only PAUSED campaigns can be resumed (current: ${campaign.status})`);
     if (campaign.endDate.getTime() <= Date.now()) throw ApiError.conflict('Campaign has already ended');
-    if (await isHiddenByPackage(campaign)) throw ApiError.conflict('Your package does not cover this campaign. Choose or renew a package first.');
     target = campaign.startDate.getTime() <= Date.now() ? 'ACTIVE' : 'APPROVED';
   }
   if (!canTransition(campaign.status, target, 'OWNER')) {
     throw ApiError.conflict(`Cannot ${action} a campaign in status ${campaign.status}`);
   }
-  const r = await prisma.campaign.updateMany({ where: { id: campaignId, status: campaign.status }, data: { status: target } });
-  if (r.count !== 1) throw ApiError.conflict('Campaign status changed concurrently, please retry');
+  const refund = await withTx(async (tx) => {
+    const r = await tx.campaign.updateMany({ where: { id: campaignId, status: campaign.status }, data: { status: target } });
+    if (r.count !== 1) throw ApiError.conflict('Campaign status changed concurrently, please retry');
+    // Cancelled before it ever went live: the price comes back.
+    return target === 'CANCELLED' ? refundCampaignFee(tx, campaignId, userId) : null;
+  });
+  if (refund) {
+    notifyUserAsync(userId, {
+      type: 'WALLET',
+      title: `${formatINR(refund.amountPaise)} back in your wallet`,
+      body: `"${refund.title}" was cancelled before it went live, so the money was returned.`,
+      data: { campaignId },
+    });
+  }
   await writeAudit(actor, {
     action: ({ pause: 'CAMPAIGN_PAUSED', resume: 'CAMPAIGN_RESUMED', cancel: 'CAMPAIGN_CANCELLED' } as const)[action],
     entityType: 'CAMPAIGN',

@@ -12,7 +12,6 @@ import { syncOne } from '../campaigns/status';
 import { duplicateEvidenceMap, storeEvidenceFiles } from '../evidence/service';
 import { checkDuplicateEvidence } from '../fraud/service';
 import { notifyUserAsync } from '../notifications/service';
-import { isHiddenByPackage } from '../packages/limits';
 import { applyLedgerOp, lockBudget, lockRow, lockWallet, saveBudget } from '../wallet/ledger';
 import type { AdminSubmissionsQuery, CreateSubmissionBody, MySubmissionsQuery } from './schema';
 
@@ -52,7 +51,7 @@ export async function createSubmission(
   if (!campaign) throw ApiError.notFound('Campaign not found');
   const status = await syncOne(campaign);
   const now = Date.now();
-  if (status !== 'ACTIVE' || campaign.startDate.getTime() > now || campaign.endDate.getTime() <= now || (await isHiddenByPackage({ id: campaign.id, status }))) {
+  if (status !== 'ACTIVE' || campaign.startDate.getTime() > now || campaign.endDate.getTime() <= now) {
     throw ApiError.conflict('This campaign is not accepting submissions right now');
   }
   if (campaign.influencer.userId === userId) throw ApiError.forbidden('You cannot participate in your own campaign');

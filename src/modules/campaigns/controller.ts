@@ -52,3 +52,7 @@ export async function submissions(req: Request, res: Response) {
   const { data, meta } = await service.ownerSubmissions(requireUser(req).id, req.params.id!, q<CampaignSubmissionsQuery>(req));
   ok(res, data, meta);
 }
+
+export async function fees(req: Request, res: Response) {
+  ok(res, await service.fees(requireUser(req)));
+}

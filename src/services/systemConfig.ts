@@ -8,6 +8,9 @@ export const CONFIG_DEFAULTS = {
   'campaign.autoApprove': true as boolean,
   'campaign.defaultRewardPaise': 1_000,
   'campaign.defaultBudgetPaise': 100_000,
+  'campaign.feesPaise': { INSTAGRAM: 10_000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 10_000 } as Record<'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW', number>,
+  'payment.receiver': { upiId: '', payeeName: '', bankDetails: '' },
+  'topup.minPaise': 10_000,
   'withdrawal.minPaise': 10_000,
   'withdrawal.maxPaisePerDay': 5_000_000,
   'withdrawal.maxOpenRequests': 3,
@@ -24,11 +27,25 @@ export const CONFIG_DEFAULTS = {
 export type ConfigKey = keyof typeof CONFIG_DEFAULTS;
 
 const positiveInt = z.number().int().positive();
+/** ₹0 (free) up to ₹1,00,000 per link. */
+const feePaise = z.number().int().min(0).max(10_000_000);
 /** Value validators for known keys (unknown keys accept any JSON). */
 export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
   'campaign.autoApprove': z.boolean(),
   'campaign.defaultRewardPaise': z.number().int().min(100).max(100_000),
   'campaign.defaultBudgetPaise': z.number().int().min(100),
+  'campaign.feesPaise': z
+    .object({ INSTAGRAM: feePaise, YOUTUBE: feePaise, FACEBOOK: feePaise, GOOGLE_REVIEW: feePaise })
+    .strict(),
+  'payment.receiver': z
+    .object({
+      // Empty = not set up yet; the app then cannot start a top-up.
+      upiId: z.union([z.literal(''), z.string().trim().regex(/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,64}$/, 'Invalid UPI ID')]),
+      payeeName: z.string().trim().max(100),
+      bankDetails: z.string().trim().max(500),
+    })
+    .strict(),
+  'topup.minPaise': z.number().int().min(100).max(10_000_000),
   'withdrawal.minPaise': z.number().int().min(100),
   'withdrawal.maxPaisePerDay': positiveInt,
   'withdrawal.maxOpenRequests': positiveInt.max(50),
@@ -46,6 +63,9 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.autoApprove':
     'true: campaigns from VERIFIED influencers go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
   'campaign.defaultRewardPaise': 'Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
+  'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
+  'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
+  'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
   'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',
   'withdrawal.maxPaisePerDay': 'Maximum total withdrawal amount per user per calendar day (IST) in paise.',

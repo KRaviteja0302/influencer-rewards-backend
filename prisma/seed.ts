@@ -2,7 +2,7 @@
  * Seeds reference data only — no fake users or campaigns.
  *  - reward_rules for every ActivityType
  *  - default system_configs (withdrawal limits, fraud thresholds, support FAQ)
- *  - sample packages and banners (first run only; admins edit them in the web panel)
+ *  - sample banners (first run only; admins edit them in the web panel)
  *  - a super admin from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD / SEED_ADMIN_PHONE
  * Idempotent: safe to run repeatedly. Existing config values and rules are NOT overwritten.
  */
@@ -140,51 +140,6 @@ async function seedConfigs() {
 }
 
 /** Sample cards so the app is not empty on day one. Edit or delete them in the admin panel. */
-const SAMPLE_PACKAGES: Prisma.PackageCreateManyInput[] = [
-  {
-    name: 'Starter',
-    tagline: 'Try it out with your first reel',
-    pricePaise: 49_900n,
-    durationDays: 30,
-    maxLiveCampaigns: 1,
-    theme: 'OCEAN',
-    sortOrder: 1,
-    features: ['Click tracking link', 'Basic report', 'Email support'],
-  },
-  {
-    name: 'Growth',
-    tagline: 'For creators posting every week',
-    pricePaise: 149_900n,
-    durationDays: 30,
-    theme: 'VIOLET',
-    badge: 'Most popular',
-    sortOrder: 2,
-    maxLiveCampaigns: 5,
-    features: ['Instagram Reels and YouTube promotion', 'Daily click report', 'Priority review'],
-  },
-  {
-    name: 'Pro',
-    tagline: 'Reach people on every platform',
-    pricePaise: 399_900n,
-    durationDays: 90,
-    theme: 'SUNSET',
-    badge: 'Best value',
-    sortOrder: 3,
-    maxLiveCampaigns: 15,
-    features: ['Instagram, YouTube and Facebook', 'Home screen banner', 'Phone support'],
-  },
-  {
-    name: 'Business',
-    tagline: 'For brands and local shops',
-    pricePaise: 999_900n,
-    durationDays: 180,
-    theme: 'NIGHT',
-    sortOrder: 4,
-    maxLiveCampaigns: null,
-    features: ['All platforms', 'Google review link for your customers', 'Dedicated manager'],
-  },
-];
-
 const SAMPLE_BANNERS: Prisma.BannerCreateManyInput[] = [
   { platform: 'INSTAGRAM_REELS', title: 'Get more eyes on your Reels', subtitle: 'Share your reel with our community', sortOrder: 1 },
   { platform: 'YOUTUBE', title: 'Grow your YouTube channel', subtitle: 'Promote your Shorts and videos', sortOrder: 2 },
@@ -197,11 +152,10 @@ async function seedSamples() {
   const key = 'seed.samplesAdded';
   if (await prisma.systemConfig.findUnique({ where: { key } })) return;
   await prisma.$transaction(async (tx) => {
-    if ((await tx.package.count()) === 0) await tx.package.createMany({ data: SAMPLE_PACKAGES });
     if ((await tx.banner.count()) === 0) await tx.banner.createMany({ data: SAMPLE_BANNERS });
-    await tx.systemConfig.create({ data: { key, value: true, description: 'Internal marker: sample packages and banners were added once.' } });
+    await tx.systemConfig.create({ data: { key, value: true, description: 'Internal marker: sample banners were added once.' } });
   });
-  console.warn(`✔ samples: ${SAMPLE_PACKAGES.length} packages, ${SAMPLE_BANNERS.length} banners`);
+  console.warn(`✔ samples: ${SAMPLE_BANNERS.length} banners`);
 }
 
 async function seedSuperAdmin() {

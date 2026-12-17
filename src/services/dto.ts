@@ -146,6 +146,8 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
     activities: c.activities.filter((a) => !opts.publicView || a.isActive).map(activityDTO),
   };
   if (opts.includeLinks && c.links) dto.links = c.links.map(campaignLinkDTO);
+  // Price taken from the influencer's wallet: only the owner and admins see it.
+  if (opts.includeLinks) dto.feePaise = toNum(c.feePaise);
   if (c.links) {
     // Oldest active link = the campaign's main tracking code. Users' apps call
     // POST /links/:code/click with it so their reel opens are tracked.

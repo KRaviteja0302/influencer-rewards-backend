@@ -111,10 +111,13 @@ export type WalletOp =
   | { kind: 'WITHDRAW_PAID'; amount: bigint }
   | { kind: 'WITHDRAW_REVERSE'; amount: bigint }
   | { kind: 'ADJUST_CREDIT'; amount: bigint }
-  | { kind: 'ADJUST_DEBIT'; amount: bigint };
+  | { kind: 'ADJUST_DEBIT'; amount: bigint }
+  | { kind: 'TOPUP_CREDIT'; amount: bigint }
+  | { kind: 'CAMPAIGN_FEE'; amount: bigint }
+  | { kind: 'CAMPAIGN_FEE_REFUND'; amount: bigint };
 
 export type LedgerType = 'CREDIT' | 'DEBIT';
-export type LedgerSource = 'REWARD' | 'WITHDRAWAL' | 'WITHDRAWAL_REVERSAL' | 'ADJUSTMENT';
+export type LedgerSource = 'REWARD' | 'WITHDRAWAL' | 'WITHDRAWAL_REVERSAL' | 'ADJUSTMENT' | 'TOPUP' | 'CAMPAIGN_FUNDING' | 'CAMPAIGN_REFUND';
 export type LedgerStatus = 'PENDING' | 'COMPLETED' | 'REVERSED';
 
 /**
@@ -188,6 +191,20 @@ export function applyWalletOp(w: WalletState, op: WalletOp): WalletOpResult {
       next = { ...w, availablePaise: w.availablePaise - a };
       ledger = [{ action: 'create', type: 'DEBIT', source: 'ADJUSTMENT', status: 'COMPLETED' }];
       break;
+    // Money the influencer added: spendable at once, never counted as earnings.
+    case 'TOPUP_CREDIT':
+      next = { ...w, availablePaise: w.availablePaise + a };
+      ledger = [{ action: 'create', type: 'CREDIT', source: 'TOPUP', status: 'COMPLETED' }];
+      break;
+    case 'CAMPAIGN_FEE':
+      if (w.availablePaise < a) throw new MoneyError('INSUFFICIENT_FUNDS', 'Not enough money in the wallet for this campaign');
+      next = { ...w, availablePaise: w.availablePaise - a };
+      ledger = [{ action: 'create', type: 'DEBIT', source: 'CAMPAIGN_FUNDING', status: 'COMPLETED' }];
+      break;
+    case 'CAMPAIGN_FEE_REFUND':
+      next = { ...w, availablePaise: w.availablePaise + a };
+      ledger = [{ action: 'create', type: 'CREDIT', source: 'CAMPAIGN_REFUND', status: 'COMPLETED' }];
+      break;
     default: {
       const never: never = op;
       throw new MoneyError('INVARIANT_VIOLATION', `Unknown wallet op ${(never as WalletOp).kind}`);
@@ -204,4 +221,8 @@ export const ledgerKeys = {
   withdrawal: (withdrawalId: string) => `wd:${withdrawalId}`,
   withdrawalReversal: (withdrawalId: string) => `wdrev:${withdrawalId}`,
   adjustment: (userId: string, clientKey: string) => `adj:${userId}:${clientKey}`,
+  topup: (topupId: string) => `topup:${topupId}`,
+  /** A rejected campaign can be re-sent and charged again, so each charge has its own key. */
+  campaignFee: (campaignId: string, chargeId: string) => `cfee:${campaignId}:${chargeId}`,
+  campaignRefund: (campaignId: string, chargeId: string) => `cref:${campaignId}:${chargeId}`,
 };

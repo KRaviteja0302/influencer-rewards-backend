@@ -21,6 +21,7 @@ campaignsRouter.use(authenticate);
 
 // Static paths first so they are not captured by /:id
 campaignsRouter.get('/', validate({ query: listCampaignsQuery }), asyncHandler(c.list));
+campaignsRouter.get('/fees', asyncHandler(c.fees));
 campaignsRouter.get('/mine', requireRole('INFLUENCER'), validate({ query: mineQuery }), asyncHandler(c.mine));
 campaignsRouter.post('/upload-image', requireRole('INFLUENCER'), uploadLimiter, singleImage, asyncHandler(c.uploadImage));
 campaignsRouter.post('/', requireRole('INFLUENCER'), validate({ body: createCampaignBody }), asyncHandler(c.create));
