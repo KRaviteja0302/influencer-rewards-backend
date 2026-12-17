@@ -47,6 +47,8 @@ const envSchema = z
     MSG91_BASE_URL: z.string().url().default('https://control.msg91.com'),
 
     UPLOAD_DIR: z.string().default('uploads'),
+    // Where images go when S3 is not set: the database (kept across restarts) or the local disk.
+    STORAGE_DRIVER: z.enum(['database', 'local']).default('database'),
     MAX_UPLOAD_MB: z.coerce.number().positive().default(5),
     S3_BUCKET: optionalString,
     S3_REGION: optionalString,

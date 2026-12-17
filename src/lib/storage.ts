@@ -12,7 +12,7 @@ export interface StoredObject {
 }
 
 export interface StorageAdapter {
-  readonly kind: 'local' | 's3';
+  readonly kind: 'local' | 's3' | 'database';
   put(key: string, body: Buffer, contentType: string): Promise<StoredObject>;
   delete(key: string): Promise<void>;
 }
@@ -118,6 +118,31 @@ class S3Storage implements StorageAdapter {
   }
 }
 
+/** Keeps image bytes in Postgres; app.ts serves them at /uploads/<key>. */
+class DatabaseStorage implements StorageAdapter {
+  readonly kind = 'database' as const;
+  constructor(private readonly publicBase: string) {}
+
+  async put(key: string, body: Buffer, contentType: string): Promise<StoredObject> {
+    const { prisma } = await import('./prisma');
+    const data = new Uint8Array(body);
+    await prisma.storedFile.upsert({
+      where: { key },
+      create: { key, mimeType: contentType, sizeBytes: body.length, data },
+      update: { mimeType: contentType, sizeBytes: body.length, data },
+    });
+    return { key, url: `${this.publicBase.replace(/\/$/, '')}/uploads/${key}` };
+  }
+
+  async delete(key: string): Promise<void> {
+    const { prisma } = await import('./prisma');
+    await prisma.storedFile.deleteMany({ where: { key } });
+  }
+}
+
+/** Keys look like evidence/2026/12/<uuid>.jpg; anything else is never looked up. */
+export const STORED_KEY_RE = /^[a-z]{2,30}\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+
 let adapter: StorageAdapter | null = null;
 
 export function getStorage(): StorageAdapter {
@@ -125,6 +150,9 @@ export function getStorage(): StorageAdapter {
   if (s3Enabled) {
     adapter = new S3Storage(env.S3_BUCKET!, env.S3_REGION!);
     logger.info({ bucket: env.S3_BUCKET }, 'storage: using S3');
+  } else if (env.STORAGE_DRIVER === 'database') {
+    adapter = new DatabaseStorage(env.API_PUBLIC_URL);
+    logger.info('storage: using the database');
   } else {
     adapter = new LocalStorage(path.resolve(env.UPLOAD_DIR), env.API_PUBLIC_URL);
     logger.info({ dir: path.resolve(env.UPLOAD_DIR) }, 'storage: using local uploads folder');

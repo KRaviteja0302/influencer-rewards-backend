@@ -8,6 +8,7 @@ import swaggerUi from 'swagger-ui-express';
 import { corsOrigins, env, isProd, s3Enabled, trustProxySetting } from './config/env';
 import { buildOpenApiSpec } from './docs/openapi';
 import { logger } from './lib/logger';
+import { STORED_KEY_RE } from './lib/storage';
 import { prisma } from './lib/prisma';
 import { getRedis } from './lib/redis';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
@@ -15,6 +16,7 @@ import { apiLimiter } from './middleware/rateLimit';
 import { redirectRouter } from './modules/tracking/routes';
 import { apiRouter } from './routes';
 import { ApiError } from './utils/ApiError';
+import { asyncHandler } from './utils/asyncHandler';
 import { jsonReplacer } from './utils/response';
 
 export function createApp(): Express {
@@ -102,8 +104,22 @@ export function createApp(): Express {
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(undefined, { swaggerOptions: { url: '/docs.json', persistAuthorization: true }, customSiteTitle: 'Influencer Rewards API' }));
 
-  // ── Local uploads (only when S3 is not configured) ──
+  // ── Uploads (only when S3 is not configured): database first, then the local folder ──
   if (!s3Enabled) {
+    app.use(
+      '/uploads',
+      asyncHandler(async (req, res, next) => {
+        const key = decodeURIComponent(req.path.replace(/^\//, ''));
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        if (!STORED_KEY_RE.test(key)) return next();
+        const file = await prisma.storedFile.findUnique({ where: { key } });
+        if (!file) return next();
+        res.setHeader('Content-Type', file.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', isProd ? 'public, max-age=31536000, immutable' : 'no-cache');
+        res.end(Buffer.from(file.data));
+      }),
+    );
     app.use(
       '/uploads',
       express.static(path.resolve(env.UPLOAD_DIR), {

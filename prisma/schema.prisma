@@ -442,6 +442,17 @@ model ActivitySubmission {
   @@map("activity_submissions")
 }
 
+/// Uploaded image bytes (used when S3 is not configured), served at /uploads/<key>.
+model StoredFile {
+  key       String   @id @db.VarChar(200)
+  mimeType  String   @map("mime_type") @db.VarChar(50)
+  sizeBytes Int      @map("size_bytes")
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("stored_files")
+}
+
 model EvidenceFile {
   id           String   @id @default(uuid()) @db.Uuid
   submissionId String   @map("submission_id") @db.Uuid
