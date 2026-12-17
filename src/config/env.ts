@@ -17,7 +17,11 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
     HOST: z.string().default('0.0.0.0'),
-    API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+    // Render sets RENDER_EXTERNAL_URL itself, so image links work there without extra settings.
+    API_PUBLIC_URL: z
+      .string()
+      .url()
+      .default(process.env.RENDER_EXTERNAL_URL?.trim() || 'http://localhost:4000'),
     PUBLIC_LINK_BASE: z.string().url().default('http://localhost:3000'),
     TRUST_PROXY: z.string().default('1'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),

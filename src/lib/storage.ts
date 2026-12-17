@@ -156,3 +156,25 @@ export async function deleteQuietly(keys: string[]): Promise<void> {
     keys.map((k) => getStorage().delete(k).catch((err: Error) => logger.warn({ err: err.message, key: k }, 'storage delete failed'))),
   );
 }
+
+const DEV_UPLOAD_BASE = 'http://localhost:4000/uploads/';
+
+/**
+ * Files saved while the public address was not set got links starting with
+ * http://localhost:4000, which phones and browsers cannot open. When files are
+ * kept on this server, points those links at the real address. Safe to run on every start.
+ */
+export async function repairLocalUploadUrls(): Promise<number> {
+  if (s3Enabled) return 0;
+  const base = `${env.API_PUBLIC_URL.replace(/\/$/, '')}/uploads/`;
+  if (base === DEV_UPLOAD_BASE) return 0;
+  const { prisma } = await import('./prisma');
+  const counts = await prisma.$transaction([
+    prisma.$executeRaw`UPDATE evidence_files SET url = ${base} || substr(url, ${DEV_UPLOAD_BASE.length + 1}::int) WHERE url LIKE ${DEV_UPLOAD_BASE + '%'}`,
+    prisma.$executeRaw`UPDATE campaigns SET image_url = ${base} || substr(image_url, ${DEV_UPLOAD_BASE.length + 1}::int) WHERE image_url LIKE ${DEV_UPLOAD_BASE + '%'}`,
+    prisma.$executeRaw`UPDATE user_profiles SET avatar_url = ${base} || substr(avatar_url, ${DEV_UPLOAD_BASE.length + 1}::int) WHERE avatar_url LIKE ${DEV_UPLOAD_BASE + '%'}`,
+    prisma.$executeRaw`UPDATE wallet_topups SET screenshot_url = ${base} || substr(screenshot_url, ${DEV_UPLOAD_BASE.length + 1}::int) WHERE screenshot_url LIKE ${DEV_UPLOAD_BASE + '%'}`,
+    prisma.$executeRaw`UPDATE banners SET image_url = ${base} || substr(image_url, ${DEV_UPLOAD_BASE.length + 1}::int) WHERE image_url LIKE ${DEV_UPLOAD_BASE + '%'}`,
+  ]);
+  return counts.reduce((a, b) => a + b, 0);
+}

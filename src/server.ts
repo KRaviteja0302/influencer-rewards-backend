@@ -4,13 +4,14 @@ import { startScheduler, stopScheduler } from './jobs/scheduler';
 import { logger } from './lib/logger';
 import { prisma } from './lib/prisma';
 import { closeRedis, getRedis } from './lib/redis';
-import { getStorage } from './lib/storage';
+import { getStorage, repairLocalUploadUrls } from './lib/storage';
 
 async function main() {
   await prisma.$connect();
   logger.info('database connected');
   getRedis();
   getStorage();
+  await repairLocalUploadUrls().catch((err: unknown) => logger.warn({ err }, 'could not repair upload links'));
 
   const app = createApp();
   const server = app.listen(env.PORT, env.HOST, () => {
