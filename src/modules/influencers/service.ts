@@ -32,26 +32,30 @@ export async function register(userId: string, body: RegisterBody, actor: AuditC
           bio: body.bio,
           category: body.category,
           verificationStatus: 'PENDING',
-          socialAccounts: {
-            create: {
-              platform: 'INSTAGRAM',
-              handle: body.instagramHandle.toLowerCase(),
-              profileUrl: body.instagramProfileUrl,
-              followersCount: body.followersCount,
-              isPrimary: true,
-            },
-          },
+          ...(body.instagramHandle && body.instagramProfileUrl
+            ? {
+                socialAccounts: {
+                  create: {
+                    platform: 'INSTAGRAM' as const,
+                    handle: body.instagramHandle.toLowerCase(),
+                    profileUrl: body.instagramProfileUrl,
+                    followersCount: body.followersCount,
+                    isPrimary: true,
+                  },
+                },
+              }
+            : {}),
         },
         include,
       });
       await tx.user.update({ where: { id: userId }, data: { role: 'INFLUENCER' } });
       return created;
     });
-    await writeAudit(actor, { action: 'INFLUENCER_REGISTERED', entityType: 'INFLUENCER', entityId: inf.id, after: { displayName: inf.displayName, handle: body.instagramHandle } });
+    await writeAudit(actor, { action: 'INFLUENCER_REGISTERED', entityType: 'INFLUENCER', entityId: inf.id, after: { displayName: inf.displayName, handle: body.instagramHandle ?? null } });
     void notifyAdmins('INFLUENCERS_MANAGE', {
       type: 'VERIFICATION',
       title: 'New influencer awaiting verification',
-      body: `${inf.displayName} (@${body.instagramHandle}) registered as an influencer.`,
+      body: `${inf.displayName}${body.instagramHandle ? ` (@${body.instagramHandle})` : ''} registered as an influencer.`,
       data: { influencerId: inf.id },
     });
     return influencerDTO(inf);
@@ -70,7 +74,21 @@ export async function getMe(userId: string) {
 
 export async function updateMe(userId: string, body: UpdateInfluencerBody) {
   const inf = await getInfluencerByUser(userId);
-  const updated = await prisma.influencer.update({ where: { id: inf.id }, data: body, include });
+  // A rejected creator re-sends their profile by saving it again.
+  const resubmit = inf.verificationStatus === 'REJECTED';
+  const updated = await prisma.influencer.update({
+    where: { id: inf.id },
+    data: { ...body, ...(resubmit ? { verificationStatus: 'PENDING' as const, rejectionReason: null, verifiedAt: null, verifiedById: null } : {}) },
+    include,
+  });
+  if (resubmit) {
+    void notifyAdmins('INFLUENCERS_MANAGE', {
+      type: 'VERIFICATION',
+      title: 'Influencer re-submitted for verification',
+      body: `${updated.displayName} sent their profile again.`,
+      data: { influencerId: updated.id },
+    });
+  }
   return influencerDTO(updated);
 }
 

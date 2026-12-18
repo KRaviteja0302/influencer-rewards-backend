@@ -14,11 +14,16 @@ export const registerBody = z
     displayName: z.string().trim().min(2).max(120),
     bio: z.string().trim().max(1000).optional(),
     category: z.string().trim().max(60).optional(),
-    instagramHandle: instagramHandleSchema,
-    instagramProfileUrl: instagramUrlSchema,
+    // Only the name is needed to start. Instagram can be added later from the profile.
+    instagramHandle: instagramHandleSchema.optional(),
+    instagramProfileUrl: instagramUrlSchema.optional(),
     followersCount: z.number().int().min(0).max(1_000_000_000).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => !v.instagramHandle === !v.instagramProfileUrl, {
+    message: 'Send both the Instagram handle and the profile link, or neither',
+    path: ['instagramProfileUrl'],
+  });
 export type RegisterBody = z.infer<typeof registerBody>;
 
 export const updateInfluencerBody = z
