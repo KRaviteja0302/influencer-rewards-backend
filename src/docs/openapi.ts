@@ -237,6 +237,7 @@ const E: Endpoint[] = [
   { method: 'get', path: '/support/faq', tag: 'Support', summary: 'FAQ', access: 'public', response: arr(obj({ question: str, answer: str })) },
   // Admin
   { method: 'get', path: '/admin/dashboard', tag: 'Admin', summary: 'Admin dashboard', access: 'ADMIN', permission: 'REPORTS_VIEW', response: { type: 'object' } },
+  { method: 'get', path: '/admin/reports/money', tag: 'Admin', summary: 'Money audit: money in, rewards, withdrawals, income and balances', access: 'ADMIN', permission: 'REPORTS_VIEW', query: ana.dateRangeQuery, response: { type: 'object' } },
   { method: 'get', path: '/admin/users', tag: 'Admin: Users', summary: 'List users (+ wallet)', access: 'ADMIN', permission: 'USERS_MANAGE', query: adm.adminUsersQuery, response: arr(ref('User')), paginated: true },
   { method: 'get', path: '/admin/users/{id}', tag: 'Admin: Users', summary: 'User detail + wallet + recent txns + earningsByApp [{ platform, earnedPaise, pendingPaise, approvedCount }]', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('User') },
   { method: 'patch', path: '/admin/users/{id}/status', tag: 'Admin: Users', summary: 'Suspend / reactivate', access: 'ADMIN', permission: 'USERS_MANAGE', body: adm.userStatusBody, response: ref('User') },

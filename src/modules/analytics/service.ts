@@ -285,3 +285,139 @@ export async function adminDashboard() {
     payoutsLast30Days: days.map((date) => ({ date, amountPaise: payoutMap.get(date) ?? 0 })),
   };
 }
+
+// ───────────────────────────── Money audit ─────────────────────────────
+
+type SumRow = { role: string; source: string; type: string; status: string; amount: bigint; n: number };
+
+/**
+ * Where the money went, for the admin's audit page.
+ * Period totals use the ledger row time; balances and the bank check are "now", all time.
+ */
+export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
+  const r = resolveRange(query.from, query.to);
+  const [ledger, withdrawals, openWithdrawals, balances, allTime, influencerRows, userRows] = await Promise.all([
+    prisma.$queryRaw<SumRow[]>`
+      SELECT u.role::text AS role, wt.source::text AS source, wt.type::text AS type, wt.status::text AS status,
+             COALESCE(sum(wt.amount_paise), 0)::bigint AS amount, count(*)::int AS n
+      FROM wallet_transactions wt JOIN wallets w ON w.id = wt.wallet_id JOIN users u ON u.id = w.user_id
+      WHERE wt.created_at >= ${r.from} AND wt.created_at <= ${r.to}
+      GROUP BY 1, 2, 3, 4`,
+    prisma.$queryRaw<{ amount: bigint; n: number }[]>`
+      SELECT COALESCE(sum(amount_paise), 0)::bigint AS amount, count(*)::int AS n
+      FROM withdrawals WHERE status = 'PAID' AND updated_at >= ${r.from} AND updated_at <= ${r.to}`,
+    prisma.$queryRaw<{ amount: bigint; n: number }[]>`
+      SELECT COALESCE(sum(amount_paise), 0)::bigint AS amount, count(*)::int AS n
+      FROM withdrawals WHERE status IN ('REQUESTED', 'APPROVED', 'PROCESSING')`,
+    prisma.$queryRaw<{ role: string; available: bigint; pending: bigint; locked: bigint; n: number }[]>`
+      SELECT u.role::text AS role, COALESCE(sum(w.available_paise), 0)::bigint AS available,
+             COALESCE(sum(w.pending_paise), 0)::bigint AS pending, COALESCE(sum(w.locked_paise), 0)::bigint AS locked,
+             count(*)::int AS n
+      FROM wallets w JOIN users u ON u.id = w.user_id GROUP BY 1`,
+    prisma.$queryRaw<{ topups: bigint; paid: bigint }[]>`
+      SELECT
+        (SELECT COALESCE(sum(amount_paise), 0) FROM wallet_transactions
+          WHERE source = 'TOPUP' AND type = 'CREDIT' AND status = 'COMPLETED')::bigint AS topups,
+        (SELECT COALESCE(sum(amount_paise), 0) FROM withdrawals WHERE status = 'PAID')::bigint AS paid`,
+    prisma.$queryRaw<{ user_id: string; name: string | null; phone: string; added: bigint; fees: bigint; refunds: bigint; balance: bigint }[]>`
+      SELECT u.id AS user_id, i.display_name AS name, u.phone,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'TOPUP' AND wt.type = 'CREDIT' AND wt.status = 'COMPLETED'), 0)::bigint AS added,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'CAMPAIGN_FUNDING' AND wt.type = 'DEBIT' AND wt.status = 'COMPLETED'), 0)::bigint AS fees,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'CAMPAIGN_REFUND' AND wt.type = 'CREDIT' AND wt.status = 'COMPLETED'), 0)::bigint AS refunds,
+        (w.available_paise + w.pending_paise + w.locked_paise)::bigint AS balance
+      FROM wallet_transactions wt JOIN wallets w ON w.id = wt.wallet_id JOIN users u ON u.id = w.user_id
+      LEFT JOIN influencers i ON i.user_id = u.id
+      WHERE u.role = 'INFLUENCER' AND wt.created_at >= ${r.from} AND wt.created_at <= ${r.to}
+      GROUP BY u.id, i.display_name, u.phone, w.available_paise, w.pending_paise, w.locked_paise
+      ORDER BY added DESC, fees DESC
+      LIMIT 200`,
+    prisma.$queryRaw<{ user_id: string; name: string | null; phone: string; earned: bigint; waiting: bigint; withdrawn: bigint; balance: bigint }[]>`
+      SELECT u.id AS user_id, p.full_name AS name, u.phone,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'REWARD' AND wt.type = 'CREDIT' AND wt.status = 'COMPLETED'), 0)::bigint AS earned,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'REWARD' AND wt.type = 'CREDIT' AND wt.status = 'PENDING'), 0)::bigint AS waiting,
+        COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'WITHDRAWAL' AND wt.type = 'DEBIT' AND wt.status = 'COMPLETED'), 0)::bigint AS withdrawn,
+        (w.available_paise + w.pending_paise + w.locked_paise)::bigint AS balance
+      FROM wallet_transactions wt JOIN wallets w ON w.id = wt.wallet_id JOIN users u ON u.id = w.user_id
+      LEFT JOIN user_profiles p ON p.user_id = u.id
+      WHERE u.role = 'USER' AND wt.created_at >= ${r.from} AND wt.created_at <= ${r.to}
+      GROUP BY u.id, p.full_name, u.phone, w.available_paise, w.pending_paise, w.locked_paise
+      ORDER BY earned DESC, withdrawn DESC
+      LIMIT 200`,
+  ]);
+
+  const sum = (f: (row: SumRow) => boolean) => ledger.filter(f).reduce((s, row) => s + toNum(row.amount), 0);
+  const count = (f: (row: SumRow) => boolean) => ledger.filter(f).reduce((s, row) => s + Number(row.n), 0);
+  const isTopup = (x: SumRow) => x.source === 'TOPUP' && x.type === 'CREDIT' && x.status === 'COMPLETED';
+  const isFee = (x: SumRow) => x.source === 'CAMPAIGN_FUNDING' && x.type === 'DEBIT' && x.status === 'COMPLETED';
+  const isRefund = (x: SumRow) => x.source === 'CAMPAIGN_REFUND' && x.type === 'CREDIT' && x.status === 'COMPLETED';
+  const isRewardPaid = (x: SumRow) => x.source === 'REWARD' && x.type === 'CREDIT' && x.status === 'COMPLETED';
+  const isRewardWaiting = (x: SumRow) => x.source === 'REWARD' && x.type === 'CREDIT' && x.status === 'PENDING';
+
+  const feesPaise = sum(isFee);
+  const refundsPaise = sum(isRefund);
+  const incomePaise = feesPaise - refundsPaise;
+  const rewardsPaise = sum(isRewardPaid);
+
+  const bal = (role: string) => {
+    const b = balances.find((x) => x.role === role);
+    const available = toNum(b?.available);
+    const pending = toNum(b?.pending);
+    const locked = toNum(b?.locked);
+    return { availablePaise: available, pendingPaise: pending, lockedPaise: locked, totalPaise: available + pending + locked, wallets: Number(b?.n ?? 0) };
+  };
+  const influencerBalance = bal('INFLUENCER');
+  const userBalance = bal('USER');
+  const topupsAll = toNum(allTime[0]?.topups);
+  const paidAll = toNum(allTime[0]?.paid);
+
+  return {
+    from: r.from.toISOString(),
+    to: r.to.toISOString(),
+    period: {
+      topupsPaise: sum(isTopup),
+      topupsCount: count(isTopup),
+      campaignFeesPaise: feesPaise,
+      campaignFeesCount: count(isFee),
+      refundsPaise,
+      refundsCount: count(isRefund),
+      incomePaise,
+      rewardsPaidPaise: rewardsPaise,
+      rewardsPaidCount: count(isRewardPaid),
+      rewardsWaitingPaise: sum(isRewardWaiting),
+      rewardsWaitingCount: count(isRewardWaiting),
+      withdrawalsPaidPaise: toNum(withdrawals[0]?.amount),
+      withdrawalsPaidCount: Number(withdrawals[0]?.n ?? 0),
+      adjustmentsInPaise: sum((x) => x.source === 'ADJUSTMENT' && x.type === 'CREDIT' && x.status === 'COMPLETED'),
+      adjustmentsOutPaise: sum((x) => x.source === 'ADJUSTMENT' && x.type === 'DEBIT' && x.status === 'COMPLETED'),
+      profitPaise: incomePaise - rewardsPaise,
+    },
+    now: {
+      influencerBalance,
+      userBalance,
+      withdrawalsOpenPaise: toNum(openWithdrawals[0]?.amount),
+      withdrawalsOpenCount: Number(openWithdrawals[0]?.n ?? 0),
+      topupsAllTimePaise: topupsAll,
+      withdrawalsPaidAllTimePaise: paidAll,
+      // Money received from influencers minus money sent to users: what should still be in the bank.
+      bankShouldHavePaise: topupsAll - paidAll,
+    },
+    influencers: influencerRows.map((x) => ({
+      userId: x.user_id,
+      name: x.name,
+      phone: x.phone,
+      addedPaise: toNum(x.added),
+      campaignFeesPaise: toNum(x.fees),
+      refundsPaise: toNum(x.refunds),
+      balancePaise: toNum(x.balance),
+    })),
+    users: userRows.map((x) => ({
+      userId: x.user_id,
+      name: x.name,
+      phone: x.phone,
+      earnedPaise: toNum(x.earned),
+      waitingPaise: toNum(x.waiting),
+      withdrawnPaise: toNum(x.withdrawn),
+      balancePaise: toNum(x.balance),
+    })),
+  };
+}
