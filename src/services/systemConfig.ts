@@ -17,15 +17,16 @@ export const CONFIG_DEFAULTS = {
     number
   >,
   // Count-based tasks: one link = `size` people (e.g. 50 likes) for `pricePaise` (e.g. ₹20).
-  // The influencer may buy up to `maxPacks` of them (1 = only 50). Users get the reward each.
+  // The influencer may buy up to `maxPacks` of them (1 = only 50). Each user gets the app's reward
+  // from campaign.rewardsPaise (rewardPaise here is old and not used).
   // Off = that app uses the normal price per link.
   'campaign.countTasks': {
-    INSTAGRAM_LIKE: { enabled: false, size: 50, pricePaise: 2_000, rewardPaise: 25, maxPacks: 1 },
-    YOUTUBE_SHORT: { enabled: false, size: 50, pricePaise: 2_000, rewardPaise: 25, maxPacks: 1 },
-    YOUTUBE_LONG: { enabled: false, size: 20, pricePaise: 2_000, rewardPaise: 60, maxPacks: 1, watchMinutes: 15 },
+    INSTAGRAM_LIKE: { enabled: false, size: 50, pricePaise: 2_000, maxPacks: 1 },
+    YOUTUBE_SHORT: { enabled: false, size: 50, pricePaise: 2_000, maxPacks: 1 },
+    YOUTUBE_LONG: { enabled: false, size: 20, pricePaise: 2_000, maxPacks: 1, watchMinutes: 15 },
   } as Record<
     'INSTAGRAM_LIKE' | 'YOUTUBE_SHORT' | 'YOUTUBE_LONG',
-    { enabled: boolean; size: number; pricePaise: number; rewardPaise: number; maxPacks: number; watchMinutes?: number }
+    { enabled: boolean; size: number; pricePaise: number; rewardPaise?: number; maxPacks: number; watchMinutes?: number }
   >,
   // Apps the admin added in the panel (name, websites, on/off, price, reward). See campaigns/platform.ts.
   'campaign.customPlatforms': [] as {
@@ -88,7 +89,7 @@ const countTask = z.preprocess(
       enabled: z.boolean(),
       size: z.number().int().min(1).max(10_000),
       pricePaise: z.number().int().min(100).max(10_000_000),
-      rewardPaise: z.number().int().min(1).max(1_000_000),
+      rewardPaise: z.number().int().min(1).max(1_000_000).optional(),
       maxPacks: z.number().int().min(1).max(50),
       watchMinutes: z.number().int().min(1).max(180).optional(),
     })
@@ -202,7 +203,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
-  'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), price per link, reward per user, most links per campaign (maxPacks), minimum watch minutes.',
+  'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), price per link, most links per campaign (maxPacks), minimum watch minutes.',
   'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',

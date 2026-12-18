@@ -46,8 +46,8 @@ export function countPricePaise(s: CountTaskSetting, count: number): number | nu
   return packs * s.pricePaise;
 }
 
-/** What each user does, and the reward for it. */
-export function countTaskActivity(task: CountTask, s: CountTaskSetting): ActivityInput {
+/** What each user does. The reward is the app's "Reward per user" (one setting for both kinds of link). */
+export function countTaskActivity(task: CountTask, s: CountTaskSetting, rewardPaise: number): ActivityInput {
   const m = s.watchMinutes ?? 15;
   const text: Record<CountTask, { title: string; instructions: string }> = {
     INSTAGRAM_LIKE: {
@@ -63,7 +63,7 @@ export function countTaskActivity(task: CountTask, s: CountTaskSetting): Activit
       instructions: `Open the video, like it, write a comment and watch at least ${m} minutes. Then send a screenshot that shows your like, your comment and the video time at ${m}:00 or later.`,
     },
   };
-  return { type: 'CUSTOM', ...text[task], rewardPaise: s.rewardPaise, requiresEvidence: true, maxPerUser: 1 };
+  return { type: 'CUSTOM', ...text[task], rewardPaise, requiresEvidence: true, maxPerUser: 1 };
 }
 
 /** "100 likes", "50 people (Short video)". */

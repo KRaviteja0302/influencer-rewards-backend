@@ -224,7 +224,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   const defaultBudget = Number(await getConfig('campaign.defaultBudgetPaise'));
   const budgetPaise =
     target && targetSetting
-      ? target.count * targetSetting.rewardPaise
+      ? target.count * rewardPaise
       : rewardFree
         ? visitPaise > 0
           ? Math.max(defaultBudget, visitPaise)
@@ -232,7 +232,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
         : (body.budgetPaise ?? Math.max(defaultBudget, rewardPaise));
   const activities =
     target && targetSetting
-      ? [countTaskActivity(target.task, targetSetting)]
+      ? [countTaskActivity(target.task, targetSetting, rewardPaise)]
       : (body.activities ?? [defaultActivity(platform, rewardPaise), ...(visitPaise > 0 ? [googleVisitActivity(visitPaise)] : [])]);
   if (activities.some((a) => a.rewardPaise > budgetPaise)) {
     throw ApiError.validation('Reward per user must not exceed the total budget', [
