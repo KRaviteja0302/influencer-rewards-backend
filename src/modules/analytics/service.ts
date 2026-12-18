@@ -2,6 +2,7 @@ import { Prisma, type CampaignStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { remainingBudget, utilizationPct } from '../../lib/money';
 import { toNum } from '../../utils/response';
+import { getConfig } from '../../services/systemConfig';
 
 export interface CampaignStats {
   totalClicks: number;
@@ -296,7 +297,9 @@ type SumRow = { role: string; source: string; type: string; status: string; amou
  */
 export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
   const r = resolveRange(query.from, query.to);
-  const [ledger, withdrawals, openWithdrawals, balances, allTime, influencerRows, userRows] = await Promise.all([
+  const opening = await getConfig('audit.openingBalance');
+  const start = opening.asOf ? new Date(`${opening.asOf}T00:00:00+05:30`) : new Date(0);
+  const [ledger, withdrawals, openWithdrawals, balances, allTime, daily, influencerRows, userRows] = await Promise.all([
     prisma.$queryRaw<SumRow[]>`
       SELECT u.role::text AS role, wt.source::text AS source, wt.type::text AS type, wt.status::text AS status,
              COALESCE(sum(wt.amount_paise), 0)::bigint AS amount, count(*)::int AS n
@@ -314,11 +317,8 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
              COALESCE(sum(w.pending_paise), 0)::bigint AS pending, COALESCE(sum(w.locked_paise), 0)::bigint AS locked,
              count(*)::int AS n
       FROM wallets w JOIN users u ON u.id = w.user_id GROUP BY 1`,
-    prisma.$queryRaw<{ topups: bigint; paid: bigint }[]>`
-      SELECT
-        (SELECT COALESCE(sum(amount_paise), 0) FROM wallet_transactions
-          WHERE source = 'TOPUP' AND type = 'CREDIT' AND status = 'COMPLETED')::bigint AS topups,
-        (SELECT COALESCE(sum(amount_paise), 0) FROM withdrawals WHERE status = 'PAID')::bigint AS paid`,
+    sinceStart(start),
+    dailyMoney(r.from, r.to),
     prisma.$queryRaw<{ user_id: string; name: string | null; phone: string; added: bigint; fees: bigint; refunds: bigint; balance: bigint }[]>`
       SELECT u.id AS user_id, i.display_name AS name, u.phone,
         COALESCE(sum(wt.amount_paise) FILTER (WHERE wt.source = 'TOPUP' AND wt.type = 'CREDIT' AND wt.status = 'COMPLETED'), 0)::bigint AS added,
@@ -367,8 +367,29 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
   };
   const influencerBalance = bal('INFLUENCER');
   const userBalance = bal('USER');
-  const topupsAll = toNum(allTime[0]?.topups);
-  const paidAll = toNum(allTime[0]?.paid);
+  const topupsAll = allTime.inPaise;
+  const paidAll = allTime.outPaise;
+  const openingPaise = opening.amountPaise;
+
+  // Bank balance at the end of each day: opening + money in − money out, counted from the start day.
+  const before = await sinceStart(start, r.from);
+  let bank = openingPaise + before.inPaise - before.outPaise;
+  const startDay = opening.asOf || '0000-00-00';
+  const byDay = new Map(daily.map((d) => [d.date, d]));
+  const days = dateSeries(r.from, r.to).map((date) => {
+    const d = byDay.get(date);
+    const inPaise = toNum(d?.in_paise);
+    const outPaise = toNum(d?.out_paise);
+    if (date >= startDay) bank += inPaise - outPaise;
+    return {
+      date,
+      inPaise,
+      outPaise,
+      incomePaise: toNum(d?.fees) - toNum(d?.refunds),
+      rewardsPaise: toNum(d?.rewards),
+      bankPaise: date >= startDay ? bank : null,
+    };
+  });
 
   return {
     from: r.from.toISOString(),
@@ -396,11 +417,15 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
       userBalance,
       withdrawalsOpenPaise: toNum(openWithdrawals[0]?.amount),
       withdrawalsOpenCount: Number(openWithdrawals[0]?.n ?? 0),
+      openingBalancePaise: openingPaise,
+      openingAsOf: opening.asOf,
+      // Counted from the opening day (or from the start when no day is set).
       topupsAllTimePaise: topupsAll,
       withdrawalsPaidAllTimePaise: paidAll,
-      // Money received from influencers minus money sent to users: what should still be in the bank.
-      bankShouldHavePaise: topupsAll - paidAll,
+      // Opening balance + money received from influencers − money sent to users.
+      bankShouldHavePaise: openingPaise + topupsAll - paidAll,
     },
+    daily: days,
     influencers: influencerRows.map((x) => ({
       userId: x.user_id,
       name: x.name,
@@ -420,4 +445,37 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
       balancePaise: toNum(x.balance),
     })),
   };
+}
+
+/** Money into the bank (top-ups approved) and out of it (withdrawals paid) from `from` up to `to`. */
+async function sinceStart(from: Date, to?: Date): Promise<{ inPaise: number; outPaise: number }> {
+  const end = to ?? new Date('9999-12-31T00:00:00Z');
+  const [row] = await prisma.$queryRaw<{ in_paise: bigint; out_paise: bigint }[]>`
+    SELECT
+      (SELECT COALESCE(sum(amount_paise), 0) FROM wallet_transactions
+        WHERE source = 'TOPUP' AND type = 'CREDIT' AND status = 'COMPLETED' AND created_at >= ${from} AND created_at < ${end})::bigint AS in_paise,
+      (SELECT COALESCE(sum(amount_paise), 0) FROM withdrawals
+        WHERE status = 'PAID' AND updated_at >= ${from} AND updated_at < ${end})::bigint AS out_paise`;
+  return { inPaise: toNum(row?.in_paise), outPaise: toNum(row?.out_paise) };
+}
+
+/** Per IST day: money in, money out, campaign prices, refunds, rewards given. */
+async function dailyMoney(from: Date, to: Date) {
+  return prisma.$queryRaw<{ date: string; in_paise: bigint; out_paise: bigint; fees: bigint; refunds: bigint; rewards: bigint }[]>`
+    WITH t AS (
+      SELECT to_char((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS date,
+        CASE WHEN source = 'TOPUP' AND type = 'CREDIT' THEN amount_paise ELSE 0 END AS in_paise,
+        0::bigint AS out_paise,
+        CASE WHEN source = 'CAMPAIGN_FUNDING' AND type = 'DEBIT' THEN amount_paise ELSE 0 END AS fees,
+        CASE WHEN source = 'CAMPAIGN_REFUND' AND type = 'CREDIT' THEN amount_paise ELSE 0 END AS refunds,
+        CASE WHEN source = 'REWARD' AND type = 'CREDIT' THEN amount_paise ELSE 0 END AS rewards
+      FROM wallet_transactions
+      WHERE status = 'COMPLETED' AND created_at >= ${from} AND created_at <= ${to}
+      UNION ALL
+      SELECT to_char((updated_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD'), 0, amount_paise, 0, 0, 0
+      FROM withdrawals WHERE status = 'PAID' AND updated_at >= ${from} AND updated_at <= ${to}
+    )
+    SELECT date, sum(in_paise)::bigint AS in_paise, sum(out_paise)::bigint AS out_paise, sum(fees)::bigint AS fees,
+      sum(refunds)::bigint AS refunds, sum(rewards)::bigint AS rewards
+    FROM t GROUP BY date ORDER BY date`;
 }

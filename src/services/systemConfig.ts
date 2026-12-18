@@ -15,6 +15,8 @@ export const CONFIG_DEFAULTS = {
   'campaign.feesPaise': { INSTAGRAM: 10_000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 10_000 } as Record<'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW', number>,
   'payment.receiver': { upiId: '', payeeName: '', bankDetails: '' },
   'topup.minPaise': 10_000,
+  // Money audit: bank balance the admin typed in, and the day it was true (YYYY-MM-DD, IST). Empty = from the start.
+  'audit.openingBalance': { amountPaise: 0, asOf: '' },
   'withdrawal.minPaise': 10_000,
   'withdrawal.maxPaisePerDay': 5_000_000,
   'withdrawal.maxOpenRequests': 3,
@@ -56,6 +58,12 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
     })
     .strict(),
   'topup.minPaise': z.number().int().min(100).max(10_000_000),
+  'audit.openingBalance': z
+    .object({
+      amountPaise: z.number().int().min(-100_000_000_000).max(100_000_000_000),
+      asOf: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')]),
+    })
+    .strict(),
   'withdrawal.minPaise': z.number().int().min(100),
   'withdrawal.maxPaisePerDay': positiveInt,
   'withdrawal.maxOpenRequests': positiveInt.max(50),
@@ -76,6 +84,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.defaultRewardPaise': 'Not used any more (see campaign.rewardsPaise). Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
+  'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
   'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',
