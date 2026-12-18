@@ -146,17 +146,17 @@ enum AdminPermission {
 // ───────────────────────────── Identity ─────────────────────────────
 
 model User {
-  id            String        @id @default(uuid()) @db.Uuid
-  phone         String        @unique @db.VarChar(15) // E.164, e.g. +919876543210
-  email         String?       @unique @db.VarChar(255)
-  passwordHash  String?       @map("password_hash") // web login for influencers/admins
-  role          Role          @default(USER)
-  status        AccountStatus @default(ACTIVE)
-  fcmToken      String?       @map("fcm_token")
-  lastLoginAt   DateTime?     @map("last_login_at")
-  deletionRequestedAt DateTime? @map("deletion_requested_at")
-  createdAt     DateTime      @default(now()) @map("created_at")
-  updatedAt     DateTime      @updatedAt @map("updated_at")
+  id                  String        @id @default(uuid()) @db.Uuid
+  phone               String        @unique @db.VarChar(15) // E.164, e.g. +919876543210
+  email               String?       @unique @db.VarChar(255)
+  passwordHash        String?       @map("password_hash") // web login for influencers/admins
+  role                Role          @default(USER)
+  status              AccountStatus @default(ACTIVE)
+  fcmToken            String?       @map("fcm_token")
+  lastLoginAt         DateTime?     @map("last_login_at")
+  deletionRequestedAt DateTime?     @map("deletion_requested_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
 
   profile             UserProfile?
   influencer          Influencer?
@@ -178,18 +178,18 @@ model User {
 }
 
 model UserProfile {
-  id          String    @id @default(uuid()) @db.Uuid
-  userId      String    @unique @map("user_id") @db.Uuid
-  fullName    String?   @map("full_name") @db.VarChar(120)
-  avatarUrl   String?   @map("avatar_url")
-  dateOfBirth DateTime? @map("date_of_birth") @db.Date
-  gender      String?   @db.VarChar(20)
-  city        String?   @db.VarChar(80)
-  state       String?   @db.VarChar(80)
-  instagramHandle String? @map("instagram_handle") @db.VarChar(60)
-  upiId       String?   @map("upi_id") @db.VarChar(100)
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @unique @map("user_id") @db.Uuid
+  fullName        String?   @map("full_name") @db.VarChar(120)
+  avatarUrl       String?   @map("avatar_url")
+  dateOfBirth     DateTime? @map("date_of_birth") @db.Date
+  gender          String?   @db.VarChar(20)
+  city            String?   @db.VarChar(80)
+  state           String?   @db.VarChar(80)
+  instagramHandle String?   @map("instagram_handle") @db.VarChar(60)
+  upiId           String?   @map("upi_id") @db.VarChar(100)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -197,13 +197,13 @@ model UserProfile {
 }
 
 model OtpCode {
-  id         String   @id @default(uuid()) @db.Uuid
-  phone      String   @db.VarChar(15)
-  codeHash   String   @map("code_hash")
-  attempts   Int      @default(0)
-  expiresAt  DateTime @map("expires_at")
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String    @db.VarChar(15)
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
   consumedAt DateTime? @map("consumed_at")
-  createdAt  DateTime @default(now()) @map("created_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
 
   @@index([phone, createdAt])
   @@map("otp_codes")
@@ -266,13 +266,13 @@ model InfluencerSocialAccount {
 }
 
 model AdminUser {
-  id          String            @id @default(uuid()) @db.Uuid
-  userId      String            @unique @map("user_id") @db.Uuid
-  fullName    String            @map("full_name") @db.VarChar(120)
-  isSuperAdmin Boolean          @default(false) @map("is_super_admin")
-  permissions AdminPermission[]
-  createdAt   DateTime          @default(now()) @map("created_at")
-  updatedAt   DateTime          @updatedAt @map("updated_at")
+  id           String            @id @default(uuid()) @db.Uuid
+  userId       String            @unique @map("user_id") @db.Uuid
+  fullName     String            @map("full_name") @db.VarChar(120)
+  isSuperAdmin Boolean           @default(false) @map("is_super_admin")
+  permissions  AdminPermission[]
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -293,6 +293,9 @@ model Campaign {
   rejectionReason String?        @map("rejection_reason")
   /// Price taken from the influencer's wallet for this campaign (0 after a refund).
   feePaise        BigInt         @default(0) @map("fee_paise")
+  /// Count-based campaign: task chosen (e.g. INSTAGRAM_LIKE) and how many people. Null = price per link.
+  targetTask      String?        @map("target_task") @db.VarChar(30)
+  targetCount     Int?           @map("target_count")
   startDate       DateTime       @map("start_date")
   endDate         DateTime       @map("end_date")
   approvedAt      DateTime?      @map("approved_at")
@@ -318,7 +321,7 @@ model CampaignBudget {
   campaignId    String   @unique @map("campaign_id") @db.Uuid
   totalPaise    BigInt   @map("total_paise")
   reservedPaise BigInt   @default(0) @map("reserved_paise") // pending rewards
-  spentPaise    BigInt   @default(0) @map("spent_paise")    // approved rewards
+  spentPaise    BigInt   @default(0) @map("spent_paise") // approved rewards
   currency      String   @default("INR") @db.VarChar(3)
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
@@ -414,20 +417,20 @@ model Conversion {
 // ───────────────────────────── Verification ─────────────────────────────
 
 model ActivitySubmission {
-  id              String           @id @default(uuid()) @db.Uuid
-  campaignId      String           @map("campaign_id") @db.Uuid
-  activityId      String           @map("activity_id") @db.Uuid
-  userId          String           @map("user_id") @db.Uuid
-  status          SubmissionStatus @default(PENDING)
-  note            String?
-  instagramUsername String?        @map("instagram_username") @db.VarChar(60)
-  rewardPaise     BigInt           @map("reward_paise") // snapshot at submission time
-  rejectionReason String?          @map("rejection_reason")
-  reviewedById    String?          @map("reviewed_by_id") @db.Uuid
-  reviewedAt      DateTime?        @map("reviewed_at")
-  idempotencyKey  String?          @unique @map("idempotency_key") @db.VarChar(80)
-  createdAt       DateTime         @default(now()) @map("created_at")
-  updatedAt       DateTime         @updatedAt @map("updated_at")
+  id                String           @id @default(uuid()) @db.Uuid
+  campaignId        String           @map("campaign_id") @db.Uuid
+  activityId        String           @map("activity_id") @db.Uuid
+  userId            String           @map("user_id") @db.Uuid
+  status            SubmissionStatus @default(PENDING)
+  note              String?
+  instagramUsername String?          @map("instagram_username") @db.VarChar(60)
+  rewardPaise       BigInt           @map("reward_paise") // snapshot at submission time
+  rejectionReason   String?          @map("rejection_reason")
+  reviewedById      String?          @map("reviewed_by_id") @db.Uuid
+  reviewedAt        DateTime?        @map("reviewed_at")
+  idempotencyKey    String?          @unique @map("idempotency_key") @db.VarChar(80)
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
 
   campaign         Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   activity         CampaignActivity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
@@ -471,13 +474,13 @@ model EvidenceFile {
 }
 
 model VerificationLog {
-  id           String           @id @default(uuid()) @db.Uuid
-  submissionId String           @map("submission_id") @db.Uuid
-  actorId      String?          @map("actor_id") @db.Uuid
+  id           String            @id @default(uuid()) @db.Uuid
+  submissionId String            @map("submission_id") @db.Uuid
+  actorId      String?           @map("actor_id") @db.Uuid
   fromStatus   SubmissionStatus? @map("from_status")
-  toStatus     SubmissionStatus @map("to_status")
+  toStatus     SubmissionStatus  @map("to_status")
   note         String?
-  createdAt    DateTime         @default(now()) @map("created_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
 
   submission ActivitySubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
@@ -506,19 +509,19 @@ model Wallet {
 }
 
 model WalletTransaction {
-  id                 String          @id @default(uuid()) @db.Uuid
-  walletId           String          @map("wallet_id") @db.Uuid
-  type               WalletTxnType
-  source             WalletTxnSource
-  status             WalletTxnStatus @default(COMPLETED)
-  amountPaise        BigInt          @map("amount_paise")
-  balanceAfterPaise  BigInt          @map("balance_after_paise")
-  description        String?
-  referenceType      String?         @map("reference_type") @db.VarChar(40)
-  referenceId        String?         @map("reference_id") @db.Uuid
-  idempotencyKey     String          @unique @map("idempotency_key") @db.VarChar(120) // prevents duplicate credits
-  createdById        String?         @map("created_by_id") @db.Uuid
-  createdAt          DateTime        @default(now()) @map("created_at")
+  id                String          @id @default(uuid()) @db.Uuid
+  walletId          String          @map("wallet_id") @db.Uuid
+  type              WalletTxnType
+  source            WalletTxnSource
+  status            WalletTxnStatus @default(COMPLETED)
+  amountPaise       BigInt          @map("amount_paise")
+  balanceAfterPaise BigInt          @map("balance_after_paise")
+  description       String?
+  referenceType     String?         @map("reference_type") @db.VarChar(40)
+  referenceId       String?         @map("reference_id") @db.Uuid
+  idempotencyKey    String          @unique @map("idempotency_key") @db.VarChar(120) // prevents duplicate credits
+  createdById       String?         @map("created_by_id") @db.Uuid
+  createdAt         DateTime        @default(now()) @map("created_at")
 
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
 
@@ -551,15 +554,15 @@ model WalletTopup {
 }
 
 model RewardRule {
-  id                   String       @id @default(uuid()) @db.Uuid
-  activityType         ActivityType @unique @map("activity_type")
-  defaultRewardPaise   BigInt       @map("default_reward_paise")
-  minRewardPaise       BigInt       @map("min_reward_paise")
-  maxRewardPaise       BigInt       @map("max_reward_paise")
-  requiresEvidence     Boolean      @default(true) @map("requires_evidence")
-  isEnabled            Boolean      @default(true) @map("is_enabled")
-  createdAt            DateTime     @default(now()) @map("created_at")
-  updatedAt            DateTime     @updatedAt @map("updated_at")
+  id                 String       @id @default(uuid()) @db.Uuid
+  activityType       ActivityType @unique @map("activity_type")
+  defaultRewardPaise BigInt       @map("default_reward_paise")
+  minRewardPaise     BigInt       @map("min_reward_paise")
+  maxRewardPaise     BigInt       @map("max_reward_paise")
+  requiresEvidence   Boolean      @default(true) @map("requires_evidence")
+  isEnabled          Boolean      @default(true) @map("is_enabled")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
 
   @@map("reward_rules")
 }
@@ -590,16 +593,16 @@ model Withdrawal {
 }
 
 model PaymentTransaction {
-  id              String        @id @default(uuid()) @db.Uuid
-  withdrawalId    String        @map("withdrawal_id") @db.Uuid
-  amountPaise     BigInt        @map("amount_paise")
-  provider        String        @default("MANUAL") @db.VarChar(40)
-  providerRef     String?       @map("provider_ref") @db.VarChar(120) // UTR / payout id
-  status          PaymentStatus @default(INITIATED)
-  failureReason   String?       @map("failure_reason")
-  processedById   String?       @map("processed_by_id") @db.Uuid
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
+  id            String        @id @default(uuid()) @db.Uuid
+  withdrawalId  String        @map("withdrawal_id") @db.Uuid
+  amountPaise   BigInt        @map("amount_paise")
+  provider      String        @default("MANUAL") @db.VarChar(40)
+  providerRef   String?       @map("provider_ref") @db.VarChar(120) // UTR / payout id
+  status        PaymentStatus @default(INITIATED)
+  failureReason String?       @map("failure_reason")
+  processedById String?       @map("processed_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
 
   withdrawal Withdrawal @relation(fields: [withdrawalId], references: [id], onDelete: Restrict)
 
@@ -627,17 +630,17 @@ model Notification {
 }
 
 model FraudFlag {
-  id          String        @id @default(uuid()) @db.Uuid
-  userId      String?       @map("user_id") @db.Uuid
-  entityType  String        @map("entity_type") @db.VarChar(40) // CLICK | SUBMISSION | WITHDRAWAL | USER
-  entityId    String?       @map("entity_id") @db.Uuid
-  reason      String        @db.VarChar(80) // e.g. CLICK_VELOCITY, DUPLICATE_EVIDENCE
-  details     Json?
-  severity    FraudSeverity @default(MEDIUM)
-  status      FraudStatus   @default(OPEN)
-  reviewedById String?      @map("reviewed_by_id") @db.Uuid
-  reviewedAt  DateTime?     @map("reviewed_at")
-  createdAt   DateTime      @default(now()) @map("created_at")
+  id           String        @id @default(uuid()) @db.Uuid
+  userId       String?       @map("user_id") @db.Uuid
+  entityType   String        @map("entity_type") @db.VarChar(40) // CLICK | SUBMISSION | WITHDRAWAL | USER
+  entityId     String?       @map("entity_id") @db.Uuid
+  reason       String        @db.VarChar(80) // e.g. CLICK_VELOCITY, DUPLICATE_EVIDENCE
+  details      Json?
+  severity     FraudSeverity @default(MEDIUM)
+  status       FraudStatus   @default(OPEN)
+  reviewedById String?       @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime?     @map("reviewed_at")
+  createdAt    DateTime      @default(now()) @map("created_at")
 
   user User? @relation("FlaggedUser", fields: [userId], references: [id], onDelete: SetNull)
 
@@ -696,20 +699,20 @@ enum BannerPlatform {
 
 /// Plans shown as swipeable cards in the app. Managed from the admin panel.
 model Package {
-  id           String   @id @default(uuid()) @db.Uuid
-  name         String   @db.VarChar(60)
-  tagline      String?  @db.VarChar(140)
-  pricePaise   BigInt   @map("price_paise")
-  durationDays Int      @map("duration_days")
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String   @db.VarChar(60)
+  tagline          String?  @db.VarChar(140)
+  pricePaise       BigInt   @map("price_paise")
+  durationDays     Int      @map("duration_days")
   /// Campaigns that may be live at one time. Null = unlimited.
-  maxLiveCampaigns Int? @map("max_live_campaigns")
-  features     String[]
-  badge        String?  @db.VarChar(24)
-  theme        String   @default("VIOLET") @db.VarChar(20)
-  sortOrder    Int      @default(0) @map("sort_order")
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  maxLiveCampaigns Int?     @map("max_live_campaigns")
+  features         String[]
+  badge            String?  @db.VarChar(24)
+  theme            String   @default("VIOLET") @db.VarChar(20)
+  sortOrder        Int      @default(0) @map("sort_order")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
   requests PackageRequest[]
 
@@ -719,21 +722,21 @@ model Package {
 
 /// A user choosing a package. Name, price, duration and campaign limit are copied so later edits do not change it.
 model PackageRequest {
-  id              String               @id @default(uuid()) @db.Uuid
-  userId          String               @map("user_id") @db.Uuid
-  packageId       String?              @map("package_id") @db.Uuid
-  packageName     String               @map("package_name") @db.VarChar(60)
-  pricePaise      BigInt               @map("price_paise")
-  durationDays    Int                  @map("duration_days")
-  maxLiveCampaigns Int?                @map("max_live_campaigns")
-  status          PackageRequestStatus @default(PENDING)
-  rejectionReason String?              @map("rejection_reason")
-  reviewedById    String?              @map("reviewed_by_id") @db.Uuid
-  reviewedAt      DateTime?            @map("reviewed_at")
-  startsAt        DateTime?            @map("starts_at")
-  endsAt          DateTime?            @map("ends_at")
-  createdAt       DateTime             @default(now()) @map("created_at")
-  updatedAt       DateTime             @updatedAt @map("updated_at")
+  id               String               @id @default(uuid()) @db.Uuid
+  userId           String               @map("user_id") @db.Uuid
+  packageId        String?              @map("package_id") @db.Uuid
+  packageName      String               @map("package_name") @db.VarChar(60)
+  pricePaise       BigInt               @map("price_paise")
+  durationDays     Int                  @map("duration_days")
+  maxLiveCampaigns Int?                 @map("max_live_campaigns")
+  status           PackageRequestStatus @default(PENDING)
+  rejectionReason  String?              @map("rejection_reason")
+  reviewedById     String?              @map("reviewed_by_id") @db.Uuid
+  reviewedAt       DateTime?            @map("reviewed_at")
+  startsAt         DateTime?            @map("starts_at")
+  endsAt           DateTime?            @map("ends_at")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
 
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   package Package? @relation(fields: [packageId], references: [id], onDelete: SetNull)

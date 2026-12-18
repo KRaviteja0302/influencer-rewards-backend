@@ -44,13 +44,15 @@ export async function feeFor(platform: CampaignPlatform): Promise<bigint> {
 /** Takes the price from the wallet. Call inside withTx, after the campaign row exists. */
 export async function chargeCampaignFee(
   tx: Tx,
-  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform },
+  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform; amount?: bigint; what?: string },
 ): Promise<bigint> {
-  const fee = await feeFor(input.platform);
+  // Count-based campaigns pass their own amount (count × price per person).
+  const fee = input.amount ?? (await feeFor(input.platform));
   if (fee <= 0n) return 0n;
   const wallet = await lockWallet(tx, input.userId);
   if (wallet.availablePaise < fee) {
-    throw ApiError.conflict(`Not enough money in your wallet. This ${platformName(input.platform)} link costs ${formatINR(fee)}. Add money first.`, {
+    const what = input.what ? `${input.what} on ${platformName(input.platform)}` : `This ${platformName(input.platform)} link`;
+    throw ApiError.conflict(`Not enough money in your wallet. ${what} costs ${formatINR(fee)}. Add money first.`, {
       reason: 'INSUFFICIENT_FUNDS',
       platform: input.platform,
       feePaise: Number(fee),
@@ -63,7 +65,7 @@ export async function chargeCampaignFee(
     { kind: 'CAMPAIGN_FEE', amount: fee },
     {
       key: ledgerKeys.campaignFee(input.campaignId, crypto.randomUUID()),
-      description: `Campaign "${input.title}" (${platformName(input.platform)} link)`,
+      description: `Campaign "${input.title}" (${input.what ? `${input.what}, ` : ''}${platformName(input.platform)} link)`,
       referenceType: 'CAMPAIGN',
       referenceId: input.campaignId,
       createdById: input.userId,

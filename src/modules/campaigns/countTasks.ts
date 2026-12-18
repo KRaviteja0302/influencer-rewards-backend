@@ -1,0 +1,61 @@
+import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
+import type { ActivityInput } from './schema';
+import type { CampaignPlatform } from './platform';
+
+/**
+ * Count-based campaigns: the influencer picks a task and how many people (e.g. 100 likes).
+ * Price = count × price per person (admin sets), taken from the wallet. Each user gets the reward;
+ * the budget is count × reward, so the campaign stops by itself once that many are paid.
+ */
+export const COUNT_TASKS = ['INSTAGRAM_LIKE', 'YOUTUBE_SHORT', 'YOUTUBE_LONG'] as const;
+export type CountTask = (typeof COUNT_TASKS)[number];
+export type CountTaskSetting = (typeof CONFIG_DEFAULTS)['campaign.countTasks'][CountTask];
+
+export const TASK_PLATFORM: Record<CountTask, CampaignPlatform> = {
+  INSTAGRAM_LIKE: 'INSTAGRAM',
+  YOUTUBE_SHORT: 'YOUTUBE',
+  YOUTUBE_LONG: 'YOUTUBE',
+};
+
+/** Shown to the influencer: task name and what the count means. */
+export const TASK_LABELS: Record<CountTask, { name: string; unit: string }> = {
+  INSTAGRAM_LIKE: { name: 'Likes', unit: 'likes' },
+  YOUTUBE_SHORT: { name: 'Short video', unit: 'people' },
+  YOUTUBE_LONG: { name: 'Long video', unit: 'people' },
+};
+
+export async function getCountTasks(): Promise<Record<CountTask, CountTaskSetting>> {
+  return { ...CONFIG_DEFAULTS['campaign.countTasks'], ...(await getConfig('campaign.countTasks')) };
+}
+
+/** Tasks switched on for this app. When any are on, the influencer must choose one with a count. */
+export function enabledTasksFor(platform: CampaignPlatform, tasks: Record<CountTask, CountTaskSetting>): CountTask[] {
+  return COUNT_TASKS.filter((t) => TASK_PLATFORM[t] === platform && tasks[t].enabled);
+}
+
+/** What each user does, and the reward for it. */
+export function countTaskActivity(task: CountTask, s: CountTaskSetting): ActivityInput {
+  const m = s.watchMinutes ?? 15;
+  const text: Record<CountTask, { title: string; instructions: string }> = {
+    INSTAGRAM_LIKE: {
+      title: 'Like the post',
+      instructions: 'Open the post and like it. Then send a screenshot that shows your like.',
+    },
+    YOUTUBE_SHORT: {
+      title: 'Watch the Short and comment',
+      instructions: 'Open the Short, watch it fully and write a comment. Then send a screenshot that shows your comment.',
+    },
+    YOUTUBE_LONG: {
+      title: `Like, comment and watch ${m} minutes`,
+      instructions: `Open the video, like it, write a comment and watch at least ${m} minutes. Then send a screenshot that shows your like, your comment and the video time at ${m}:00 or later.`,
+    },
+  };
+  return { type: 'CUSTOM', ...text[task], rewardPaise: s.rewardPaise, requiresEvidence: true, maxPerUser: 1 };
+}
+
+/** "100 likes", "50 people (Short video)". */
+export function targetLabel(task: string, count: number): string {
+  const l = TASK_LABELS[task as CountTask];
+  if (!l) return `${count}`;
+  return task === 'INSTAGRAM_LIKE' ? `${count} likes` : `${count} people (${l.name})`;
+}

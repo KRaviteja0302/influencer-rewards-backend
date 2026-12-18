@@ -4,6 +4,7 @@ import { otpRequestBody, otpVerifyBody, passwordBody } from '../src/modules/auth
 import { createCampaignBody } from '../src/modules/campaigns/schema';
 import { defaultActivity, detectPlatform, platformName, setCustomPlatforms } from '../src/modules/campaigns/platform';
 import { validateConfigValue } from '../src/services/systemConfig';
+import { countTaskActivity, enabledTasksFor, targetLabel } from '../src/modules/campaigns/countTasks';
 import { canTransition, computeAutoStatus } from '../src/modules/campaigns/status';
 import { createSubmissionBody } from '../src/modules/activities/schema';
 import { validateActivitiesAgainstRules } from '../src/modules/rewards/service';
@@ -263,5 +264,30 @@ describe('apps added by the admin', () => {
     ]) {
       expect(() => validateConfigValue('campaign.customPlatforms', bad)).toThrow();
     }
+  });
+});
+
+describe('count-based campaigns', () => {
+  const tasks = {
+    INSTAGRAM_LIKE: { enabled: true, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+    YOUTUBE_SHORT: { enabled: false, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+    YOUTUBE_LONG: { enabled: true, pricePaise: 100, rewardPaise: 60, min: 20, max: 1000, watchMinutes: 15 },
+  };
+  it('admin settings are checked', () => {
+    expect(() => validateConfigValue('campaign.countTasks', tasks)).not.toThrow();
+    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, min: 500, max: 100 } })).toThrow();
+    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, YOUTUBE_LONG: { ...tasks.YOUTUBE_LONG, watchMinutes: undefined } })).toThrow();
+  });
+  it('tasks per app and what users do', () => {
+    expect(enabledTasksFor('INSTAGRAM', tasks)).toEqual(['INSTAGRAM_LIKE']);
+    expect(enabledTasksFor('YOUTUBE', tasks)).toEqual(['YOUTUBE_LONG']);
+    expect(enabledTasksFor('GOOGLE_REVIEW', tasks)).toEqual([]);
+    expect(countTaskActivity('YOUTUBE_LONG', tasks.YOUTUBE_LONG)).toMatchObject({ title: 'Like, comment and watch 15 minutes', rewardPaise: 60, maxPerUser: 1 });
+    expect(targetLabel('INSTAGRAM_LIKE', 100)).toBe('100 likes');
+  });
+  it('create body accepts a target', () => {
+    const ok = createCampaignBody.safeParse({ title: 'My post', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 100 } });
+    expect(ok.success).toBe(true);
+    expect(createCampaignBody.safeParse({ title: 'My post', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'TIKTOK', count: 1 } }).success).toBe(false);
   });
 });

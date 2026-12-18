@@ -60,6 +60,11 @@ export const createCampaignBody = z
     rewardPaise: z.number().int().positive().max(100_000_000).optional(),
     /** Defaults to SystemConfig `campaign.defaultBudgetPaise`. */
     budgetPaise: campaignFields.budgetPaise.optional(),
+    /** Count-based campaign, e.g. { task: 'INSTAGRAM_LIKE', count: 100 }: price = count × price per person. */
+    target: z
+      .object({ task: z.enum(['INSTAGRAM_LIKE', 'YOUTUBE_SHORT', 'YOUTUBE_LONG']), count: z.number().int().min(1).max(100_000) })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine((v) => !v.startDate || !v.endDate || v.endDate > v.startDate, { message: 'endDate must be after startDate', path: ['endDate'] })

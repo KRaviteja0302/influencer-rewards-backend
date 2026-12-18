@@ -133,6 +133,7 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
     reelUrl: c.reelUrl,
     platform: platformOf(c.reelUrl),
     platformName: platformName(platformOf(c.reelUrl)),
+    target: c.targetTask && c.targetCount ? { task: c.targetTask, count: c.targetCount } : null,
     status: c.status,
     rejectionReason: opts.publicView ? null : c.rejectionReason,
     startDate: c.startDate,

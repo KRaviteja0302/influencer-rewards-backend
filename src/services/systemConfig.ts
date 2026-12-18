@@ -16,6 +16,16 @@ export const CONFIG_DEFAULTS = {
     'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
     number
   >,
+  // Count-based tasks: the influencer picks how many people (e.g. 100 likes) and pays count × price.
+  // Users get the reward each. Off = that app uses the normal price per link.
+  'campaign.countTasks': {
+    INSTAGRAM_LIKE: { enabled: false, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+    YOUTUBE_SHORT: { enabled: false, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+    YOUTUBE_LONG: { enabled: false, pricePaise: 100, rewardPaise: 60, min: 20, max: 1000, watchMinutes: 15 },
+  } as Record<
+    'INSTAGRAM_LIKE' | 'YOUTUBE_SHORT' | 'YOUTUBE_LONG',
+    { enabled: boolean; pricePaise: number; rewardPaise: number; min: number; max: number; watchMinutes?: number }
+  >,
   // Apps the admin added in the panel (name, websites, on/off, price, reward). See campaigns/platform.ts.
   'campaign.customPlatforms': [] as {
     key: string;
@@ -56,6 +66,18 @@ const rewardPaise = z.number().int().min(100).max(100_000);
 /** ₹0 (free) up to ₹1,00,000 per link. */
 const feePaise = z.number().int().min(0).max(10_000_000);
 
+const countTask = z
+  .object({
+    enabled: z.boolean(),
+    pricePaise: z.number().int().min(1).max(1_000_000),
+    rewardPaise: z.number().int().min(1).max(1_000_000),
+    min: z.number().int().min(1).max(100_000),
+    max: z.number().int().min(1).max(100_000),
+    watchMinutes: z.number().int().min(1).max(180).optional(),
+  })
+  .strict()
+  .refine((t) => t.min <= t.max, { message: 'Smallest count must not be more than the largest', path: ['min'] });
+
 const RESERVED_KEYS = new Set(['INSTAGRAM', 'YOUTUBE', 'FACEBOOK', 'GOOGLE_REVIEW', 'GOOGLE_VISIT', 'X', 'OTHER']);
 /** Sites that already have their own checks, and link shorteners (they can send users anywhere). */
 const BLOCKED_DOMAINS = [
@@ -87,6 +109,10 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
     // X is optional so prices saved before X was added still load.
     .object({ INSTAGRAM: feePaise, YOUTUBE: feePaise, FACEBOOK: feePaise, GOOGLE_REVIEW: feePaise, X: feePaise.optional() })
     .strict(),
+  'campaign.countTasks': z
+    .object({ INSTAGRAM_LIKE: countTask, YOUTUBE_SHORT: countTask, YOUTUBE_LONG: countTask })
+    .strict()
+    .refine((v) => (v.YOUTUBE_LONG.watchMinutes ?? 0) >= 1, { message: 'Set the minimum watch minutes', path: ['YOUTUBE_LONG', 'watchMinutes'] }),
   'campaign.customPlatforms': z
     .array(
       z
@@ -159,6 +185,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
+  'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, price and reward per person, smallest and largest count, minimum watch minutes.',
   'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
