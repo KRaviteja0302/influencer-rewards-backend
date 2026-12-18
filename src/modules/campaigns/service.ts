@@ -3,7 +3,7 @@ import { Prisma, type CampaignStatus } from '@prisma/client';
 import { formatINR } from '../../lib/money';
 import { isUniqueViolation, prisma, withTx } from '../../lib/prisma';
 import { storeImage } from '../../lib/storage';
-import { getConfig } from '../../services/systemConfig';
+import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import { generateLinkCode } from '../../lib/linkCode';
 import {
   campaignDTO,
@@ -18,7 +18,7 @@ import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
-import { chargeCampaignFee, getFees, PLATFORM_NAMES, refundCampaignFee } from './fees';
+import { chargeCampaignFee, getEnabled, getFees, PLATFORM_NAMES, refundCampaignFee } from './fees';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
@@ -134,13 +134,13 @@ export async function listMine(userId: string, query: MineQuery) {
 
 /** Price per link for each app, plus the influencer's spendable wallet balance. */
 export async function fees(user: Express.AuthUser) {
-  const feesPaise = await getFees();
+  const [feesPaise, enabled] = await Promise.all([getFees(), getEnabled()]);
   let availablePaise: number | null = null;
   if (user.role === 'INFLUENCER') {
     const w = await prisma.wallet.findUnique({ where: { userId: user.id }, select: { availablePaise: true } });
     availablePaise = Number(w?.availablePaise ?? 0n);
   }
-  return { feesPaise, availablePaise };
+  return { feesPaise, enabled, availablePaise };
 }
 
 // ───────────────────────────── Mutations ─────────────────────────────
@@ -148,13 +148,17 @@ export async function fees(user: Express.AuthUser) {
 export async function create(userId: string, body: CreateCampaignBody, actor: AuditContext) {
   const inf = await requireVerifiedInfluencer(userId);
   const platform = platformOf(body.reelUrl);
+  if (!(await getEnabled())[platform]) {
+    const message = `${PLATFORM_NAMES[platform]} campaigns are turned off right now. Please use another app`;
+    throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
+  }
   const rewardFree = isRewardFree(platform);
   if (rewardFree && (body.rewardPaise !== undefined || body.budgetPaise !== undefined || body.activities)) {
     throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
   }
   // Simple form (title + link): the admin sets the reward per app in the web panel.
   const adminReward = body.rewardPaise === undefined && !body.activities;
-  const rewards = (await getConfig('campaign.rewardsPaise')) as Record<string, number>;
+  const rewards: Record<string, number> = { ...CONFIG_DEFAULTS['campaign.rewardsPaise'], ...(await getConfig('campaign.rewardsPaise')) };
   const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise'))));
   // Google: the review is never paid; a separate visit-photo task can be (admin setting).
   const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;

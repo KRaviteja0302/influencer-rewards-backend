@@ -14,7 +14,7 @@ export const reelUrlSchema = z
   .trim()
   .url()
   .max(1000)
-  .refine((u) => detectPlatform(u) !== null, 'Use an https link from Instagram, YouTube, Facebook or Google Maps / Google review');
+  .refine((u) => detectPlatform(u) !== null, 'Use an https link from Instagram, YouTube, Facebook, X (Twitter) or Google Maps / Google review');
 
 export const activityInput = z
   .object({

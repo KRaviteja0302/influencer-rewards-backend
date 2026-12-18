@@ -71,6 +71,9 @@ describe('campaign validation', () => {
     ['https://maps.app.goo.gl/abc123', 'GOOGLE_REVIEW'],
     ['https://search.google.com/local/writereview?placeid=ChIJ', 'GOOGLE_REVIEW'],
     ['https://www.google.com/maps/place/Cafe', 'GOOGLE_REVIEW'],
+    ['https://x.com/someone/status/1234567890', 'X'],
+    ['https://twitter.com/someone', 'X'],
+    ['https://mobile.twitter.com/some_one/status/99/', 'X'],
   ])('recognises %s as %s', (reelUrl, platform) => {
     expect(detectPlatform(reelUrl)).toBe(platform);
     expect(createCampaignBody.safeParse({ title: 'My post', reelUrl }).success).toBe(true);
@@ -88,6 +91,11 @@ describe('campaign validation', () => {
     'http://youtu.be/abc',
     'https://youtube.com.evil.com/watch?v=1',
     'https://youtube.com@evil.com/watch',
+    'https://x.com/i/redirect?url=https://evil.com',
+    'https://x.com/intent/tweet?url=https://evil.com',
+    'https://t.co/abc',
+    'https://x.com/',
+    'https://twitter.com/share?url=https://evil.com',
   ])('refuses %s', (url) => expect(detectPlatform(url)).toBeNull());
 
   it('Google review activity never carries a reward', () => {

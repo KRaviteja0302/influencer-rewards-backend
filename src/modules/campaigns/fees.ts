@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { formatINR, ledgerKeys } from '../../lib/money';
 import type { Tx } from '../../lib/prisma';
-import { getConfig } from '../../services/systemConfig';
+import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import { ApiError } from '../../utils/ApiError';
 import { applyLedgerOp, lockRow, lockWallet } from '../wallet/ledger';
 import type { CampaignPlatform } from './platform';
@@ -15,11 +15,18 @@ export const PLATFORM_NAMES: Record<CampaignPlatform, string> = {
   INSTAGRAM: 'Instagram',
   YOUTUBE: 'YouTube',
   FACEBOOK: 'Facebook',
+  X: 'X (Twitter)',
   GOOGLE_REVIEW: 'Google review',
 };
 
 export async function getFees(): Promise<Record<CampaignPlatform, number>> {
-  return (await getConfig('campaign.feesPaise')) as Record<CampaignPlatform, number>;
+  // Defaults first: a saved value from before an app was added has no price for it.
+  return { ...CONFIG_DEFAULTS['campaign.feesPaise'], ...(await getConfig('campaign.feesPaise')) };
+}
+
+/** Which apps are switched on for new campaigns (admin setting). */
+export async function getEnabled(): Promise<Record<CampaignPlatform, boolean>> {
+  return { ...CONFIG_DEFAULTS['campaign.platformsEnabled'], ...(await getConfig('campaign.platformsEnabled')) };
 }
 
 export async function feeFor(platform: CampaignPlatform): Promise<bigint> {

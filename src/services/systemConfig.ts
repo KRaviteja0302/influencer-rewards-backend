@@ -7,12 +7,20 @@ import { ApiError } from '../utils/ApiError';
 export const CONFIG_DEFAULTS = {
   'campaign.autoApprove': true as boolean,
   'campaign.defaultRewardPaise': 1_000,
-  'campaign.rewardsPaise': { INSTAGRAM: 1_000, YOUTUBE: 1_000, FACEBOOK: 1_000, GOOGLE_VISIT: 1_000 } as Record<
-    'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_VISIT',
+  'campaign.rewardsPaise': { INSTAGRAM: 1_000, YOUTUBE: 1_000, FACEBOOK: 1_000, X: 1_000, GOOGLE_VISIT: 1_000 } as Record<
+    'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'X' | 'GOOGLE_VISIT',
     number
   >,
   'campaign.defaultBudgetPaise': 100_000,
-  'campaign.feesPaise': { INSTAGRAM: 10_000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 10_000 } as Record<'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW', number>,
+  'campaign.feesPaise': { INSTAGRAM: 10_000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 10_000, X: 10_000 } as Record<
+    'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
+    number
+  >,
+  // On/off switch per app. Off = influencers cannot create new campaigns for that app.
+  'campaign.platformsEnabled': { INSTAGRAM: true, YOUTUBE: true, FACEBOOK: true, GOOGLE_REVIEW: true, X: false } as Record<
+    'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
+    boolean
+  >,
   'payment.receiver': { upiId: '', payeeName: '', bankDetails: '' },
   'topup.minPaise': 10_000,
   // Money audit: bank balance the admin typed in, and the day it was true (YYYY-MM-DD, IST). Empty = from the start.
@@ -43,11 +51,21 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
   'campaign.defaultRewardPaise': z.number().int().min(100).max(100_000),
   'campaign.rewardsPaise': z
     // GOOGLE_VISIT: paid visit-photo task on Google campaigns; 0 = no visit task.
-    .object({ INSTAGRAM: rewardPaise, YOUTUBE: rewardPaise, FACEBOOK: rewardPaise, GOOGLE_VISIT: z.number().int().min(0).max(100_000) })
+    .object({ INSTAGRAM: rewardPaise, YOUTUBE: rewardPaise, FACEBOOK: rewardPaise, X: rewardPaise.optional(), GOOGLE_VISIT: z.number().int().min(0).max(100_000) })
     .strict(),
   'campaign.defaultBudgetPaise': z.number().int().min(100),
   'campaign.feesPaise': z
-    .object({ INSTAGRAM: feePaise, YOUTUBE: feePaise, FACEBOOK: feePaise, GOOGLE_REVIEW: feePaise })
+    // X is optional so prices saved before X was added still load.
+    .object({ INSTAGRAM: feePaise, YOUTUBE: feePaise, FACEBOOK: feePaise, GOOGLE_REVIEW: feePaise, X: feePaise.optional() })
+    .strict(),
+  'campaign.platformsEnabled': z
+    .object({
+      INSTAGRAM: z.boolean(),
+      YOUTUBE: z.boolean(),
+      FACEBOOK: z.boolean(),
+      GOOGLE_REVIEW: z.boolean(),
+      X: z.boolean().optional(),
+    })
     .strict(),
   'payment.receiver': z
     .object({
@@ -85,6 +103,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
+  'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
   'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',

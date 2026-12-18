@@ -1,11 +1,13 @@
 import type { ActivityInput } from './schema';
 
-export const CAMPAIGN_PLATFORMS = ['INSTAGRAM', 'YOUTUBE', 'FACEBOOK', 'GOOGLE_REVIEW'] as const;
+export const CAMPAIGN_PLATFORMS = ['INSTAGRAM', 'YOUTUBE', 'FACEBOOK', 'GOOGLE_REVIEW', 'X'] as const;
 export type CampaignPlatform = (typeof CAMPAIGN_PLATFORMS)[number];
 
 const YOUTUBE_PATHS = /^\/(watch$|shorts\/|live\/|playlist$|channel\/|c\/|user\/|@)/i;
 /** Facebook paths that can bounce a visitor to another site or to a login page. */
 const FACEBOOK_BLOCKED = /^\/(l\.php|flx|login|dialog|sharer|plugins|logout)/i;
+/** X (Twitter): only a profile or a post. /i/…, /intent/…, /share … can redirect, so they are refused. */
+const X_PATH = /^\/(?!(i|intent|share|login|logout|home|search|explore|settings|hashtag)(\/|$))[A-Za-z0-9_]{1,15}(\/status\/\d{1,25})?\/?$/i;
 
 /**
  * Recognises the platform of a campaign link, or null when the link is not allowed.
@@ -36,6 +38,11 @@ export function detectPlatform(link: string): CampaignPlatform | null {
       return hasPath && !FACEBOOK_BLOCKED.test(path) ? 'FACEBOOK' : null;
     case 'fb.watch':
       return hasPath ? 'FACEBOOK' : null;
+    case 'x.com':
+    case 'twitter.com':
+    case 'mobile.twitter.com':
+    case 'mobile.x.com':
+      return X_PATH.test(path) ? 'X' : null;
     case 'g.page':
     case 'maps.app.goo.gl':
       return hasPath ? 'GOOGLE_REVIEW' : null;
@@ -77,6 +84,10 @@ const DEFAULT_ACTIVITY: Record<CampaignPlatform, { title: string; instructions: 
   FACEBOOK: {
     title: 'Open the Facebook post',
     instructions: 'Open the post on Facebook, view it, then upload a screenshot as proof.',
+  },
+  X: {
+    title: 'Open the post on X',
+    instructions: 'Open the post on X (Twitter), like / repost / reply as the creator asks, then upload a screenshot as proof.',
   },
   GOOGLE_REVIEW: {
     title: 'Write a Google review',
