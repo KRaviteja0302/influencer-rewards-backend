@@ -117,7 +117,8 @@ const schemas: Record<string, JsonSchema> = {
   }),
   Campaign: obj({
     id: uuid, influencerId: uuid, title: str, description: str, instructions: nstr, imageUrl: nstr, reelUrl: str,
-    platform: { type: 'string', enum: [...CAMPAIGN_PLATFORMS], description: 'Recognised from reelUrl. GOOGLE_REVIEW campaigns never carry a reward' },
+    platform: { type: 'string', description: `Recognised from reelUrl: ${CAMPAIGN_PLATFORMS.join(', ')}, the key of an app the admin added, or OTHER. GOOGLE_REVIEW campaigns never carry a reward` },
+    platformName: str,
     status: { type: 'string', enum: [...camp.CAMPAIGN_STATUSES] }, rejectionReason: nstr, startDate: dt, endDate: dt, createdAt: dt,
     influencer: obj({ id: uuid, displayName: str, socialAccounts: arr(ref('SocialAccount')) }),
     budget: ref('Budget'), activities: arr(ref('Activity')), links: arr(ref('CampaignLink')),
@@ -128,7 +129,7 @@ const schemas: Record<string, JsonSchema> = {
   Submission: obj({
     id: uuid, campaignId: uuid, activityId: uuid, userId: uuid, status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
     note: nstr, instagramUsername: nstr, rewardPaise: int, rejectionReason: nstr, reviewedAt: ndt, createdAt: dt,
-    evidenceFiles: arr(ref('EvidenceFile')), activity: obj({ id: uuid, type: str, title: str }), campaign: obj({ id: uuid, title: str, imageUrl: nstr, platform: { type: 'string', enum: [...CAMPAIGN_PLATFORMS] } }),
+    evidenceFiles: arr(ref('EvidenceFile')), activity: obj({ id: uuid, type: str, title: str }), campaign: obj({ id: uuid, title: str, imageUrl: nstr, platform: str, platformName: str }),
     duplicateEvidence: { type: 'boolean', description: 'admin views only' },
     user: { type: 'object', description: 'admin / influencer-owner views (phone masked for influencers)' },
     logs: arr(obj({ id: uuid, actorId: { ...uuid, nullable: true }, fromStatus: nstr, toStatus: str, note: nstr, createdAt: dt })),
@@ -188,7 +189,7 @@ const E: Endpoint[] = [
   { method: 'get', path: '/influencers/me/dashboard', tag: 'Influencers', summary: 'Influencer dashboard', access: 'INFLUENCER', response: obj({ totals: ref('CampaignStats'), campaignsByStatus: { type: 'object', additionalProperties: int }, recentCampaigns: arr(ref('Campaign')), clicksLast30Days: arr(obj({ date: str, total: int, unique: int })) }) },
   // Campaigns
   { method: 'get', path: '/campaigns', tag: 'Campaigns', summary: 'Browse live campaigns', access: 'auth', query: camp.listCampaignsQuery, response: arr(ref('Campaign')), paginated: true },
-  { method: 'get', path: '/campaigns/fees', tag: 'Campaigns', summary: 'Price per link for each app (taken from the influencer wallet on create) + my spendable balance', access: 'auth', response: obj({ feesPaise: obj({ INSTAGRAM: int, YOUTUBE: int, FACEBOOK: int, GOOGLE_REVIEW: int, X: int }), enabled: obj({ INSTAGRAM: bool, YOUTUBE: bool, FACEBOOK: bool, GOOGLE_REVIEW: bool, X: bool }), availablePaise: { type: 'integer', nullable: true } }) },
+  { method: 'get', path: '/campaigns/fees', tag: 'Campaigns', summary: 'Price per link for each app (taken from the influencer wallet on create) + my spendable balance', access: 'auth', response: obj({ feesPaise: obj({ INSTAGRAM: int, YOUTUBE: int, FACEBOOK: int, GOOGLE_REVIEW: int, X: int }), enabled: obj({ INSTAGRAM: bool, YOUTUBE: bool, FACEBOOK: bool, GOOGLE_REVIEW: bool, X: bool }), custom: arr(obj({ key: str, name: str, domains: arr(str) })), availablePaise: { type: 'integer', nullable: true } }) },
   { method: 'get', path: '/campaigns/mine', tag: 'Campaigns', summary: 'My campaigns with stats', access: 'INFLUENCER', query: camp.mineQuery, response: arr(ref('Campaign')), paginated: true },
   { method: 'post', path: '/campaigns', tag: 'Campaigns', summary: 'Create campaign (VERIFIED influencers). Takes the link price from the wallet (409 INSUFFICIENT_FUNDS if too low)', access: 'INFLUENCER', body: camp.createCampaignBody, response: ref('Campaign'), status: 201 },
   { method: 'post', path: '/campaigns/upload-image', tag: 'Campaigns', summary: 'Upload campaign image', access: 'INFLUENCER', multipart: imageUpload, response: obj({ url: str }) },

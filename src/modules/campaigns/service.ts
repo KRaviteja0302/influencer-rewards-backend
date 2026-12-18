@@ -18,10 +18,10 @@ import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
-import { chargeCampaignFee, getEnabled, getFees, PLATFORM_NAMES, refundCampaignFee } from './fees';
+import { chargeCampaignFee, getEnabled, getFees, refreshCustomPlatforms, refundCampaignFee } from './fees';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
-import { defaultActivity, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, platformOf } from './platform';
+import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, OTHER_PLATFORM, platformName, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
 import type {
   CampaignSubmissionsQuery,
@@ -135,21 +135,28 @@ export async function listMine(userId: string, query: MineQuery) {
 /** Price per link for each app, plus the influencer's spendable wallet balance. */
 export async function fees(user: Express.AuthUser) {
   const [feesPaise, enabled] = await Promise.all([getFees(), getEnabled()]);
+  // Apps the admin added: the app shows them and checks links with these websites.
+  const custom = (await refreshCustomPlatforms()).map((c) => ({ key: c.key, name: c.name, domains: c.domains }));
   let availablePaise: number | null = null;
   if (user.role === 'INFLUENCER') {
     const w = await prisma.wallet.findUnique({ where: { userId: user.id }, select: { availablePaise: true } });
     availablePaise = Number(w?.availablePaise ?? 0n);
   }
-  return { feesPaise, enabled, availablePaise };
+  return { feesPaise, enabled, custom, availablePaise };
 }
 
 // ───────────────────────────── Mutations ─────────────────────────────
 
 export async function create(userId: string, body: CreateCampaignBody, actor: AuditContext) {
   const inf = await requireVerifiedInfluencer(userId);
+  await refreshCustomPlatforms();
   const platform = platformOf(body.reelUrl);
+  if (platform === OTHER_PLATFORM) {
+    const message = 'This link is not from an app we support';
+    throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
+  }
   if (!(await getEnabled())[platform]) {
-    const message = `${PLATFORM_NAMES[platform]} campaigns are turned off right now. Please use another app`;
+    const message = `${platformName(platform)} campaigns are turned off right now. Please use another app`;
     throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
   }
   const rewardFree = isRewardFree(platform);
@@ -159,6 +166,8 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   // Simple form (title + link): the admin sets the reward per app in the web panel.
   const adminReward = body.rewardPaise === undefined && !body.activities;
   const rewards: Record<string, number> = { ...CONFIG_DEFAULTS['campaign.rewardsPaise'], ...(await getConfig('campaign.rewardsPaise')) };
+  const customApp = findCustom(platform);
+  if (customApp) rewards[platform] = customApp.rewardPaise;
   const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise'))));
   // Google: the review is never paid; a separate visit-photo task can be (admin setting).
   const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;
@@ -275,7 +284,7 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
   const rewardFree = isRewardFree(platform);
   if (body.reelUrl && platformOf(body.reelUrl) !== platform) {
     // The price depends on the app, so a campaign keeps its app.
-    const message = `This campaign is for a ${PLATFORM_NAMES[platform]} link. For another app, please create a new campaign`;
+    const message = `This campaign is for a ${platformName(platform)} link. For another app, please create a new campaign`;
     throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
   }
   if (rewardFree && (body.budgetPaise !== undefined || body.activities)) {

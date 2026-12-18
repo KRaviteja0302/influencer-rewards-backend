@@ -4,29 +4,37 @@ import type { Tx } from '../../lib/prisma';
 import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import { ApiError } from '../../utils/ApiError';
 import { applyLedgerOp, lockRow, lockWallet } from '../wallet/ledger';
-import type { CampaignPlatform } from './platform';
+import { getCustomPlatforms, platformName, setCustomPlatforms, type CampaignPlatform } from './platform';
 
 /**
  * Campaign price ("fee"): the admin sets a price per link for each app. It is taken from the
  * influencer's wallet when the campaign is created, before it reaches users.
  */
 
-export const PLATFORM_NAMES: Record<CampaignPlatform, string> = {
-  INSTAGRAM: 'Instagram',
-  YOUTUBE: 'YouTube',
-  FACEBOOK: 'Facebook',
-  X: 'X (Twitter)',
-  GOOGLE_REVIEW: 'Google review',
-};
+/** Reloads the apps the admin added (kept in memory for link checks). */
+export async function refreshCustomPlatforms() {
+  setCustomPlatforms(await getConfig('campaign.customPlatforms'));
+  return getCustomPlatforms();
+}
 
-export async function getFees(): Promise<Record<CampaignPlatform, number>> {
+export async function getFees(): Promise<Record<string, number>> {
+  const custom = await refreshCustomPlatforms();
   // Defaults first: a saved value from before an app was added has no price for it.
-  return { ...CONFIG_DEFAULTS['campaign.feesPaise'], ...(await getConfig('campaign.feesPaise')) };
+  return {
+    ...CONFIG_DEFAULTS['campaign.feesPaise'],
+    ...(await getConfig('campaign.feesPaise')),
+    ...Object.fromEntries(custom.map((c) => [c.key, c.feePaise])),
+  };
 }
 
 /** Which apps are switched on for new campaigns (admin setting). */
-export async function getEnabled(): Promise<Record<CampaignPlatform, boolean>> {
-  return { ...CONFIG_DEFAULTS['campaign.platformsEnabled'], ...(await getConfig('campaign.platformsEnabled')) };
+export async function getEnabled(): Promise<Record<string, boolean>> {
+  const custom = await refreshCustomPlatforms();
+  return {
+    ...CONFIG_DEFAULTS['campaign.platformsEnabled'],
+    ...(await getConfig('campaign.platformsEnabled')),
+    ...Object.fromEntries(custom.map((c) => [c.key, c.enabled])),
+  };
 }
 
 export async function feeFor(platform: CampaignPlatform): Promise<bigint> {
@@ -42,7 +50,7 @@ export async function chargeCampaignFee(
   if (fee <= 0n) return 0n;
   const wallet = await lockWallet(tx, input.userId);
   if (wallet.availablePaise < fee) {
-    throw ApiError.conflict(`Not enough money in your wallet. This ${PLATFORM_NAMES[input.platform]} link costs ${formatINR(fee)}. Add money first.`, {
+    throw ApiError.conflict(`Not enough money in your wallet. This ${platformName(input.platform)} link costs ${formatINR(fee)}. Add money first.`, {
       reason: 'INSUFFICIENT_FUNDS',
       platform: input.platform,
       feePaise: Number(fee),
@@ -55,7 +63,7 @@ export async function chargeCampaignFee(
     { kind: 'CAMPAIGN_FEE', amount: fee },
     {
       key: ledgerKeys.campaignFee(input.campaignId, crypto.randomUUID()),
-      description: `Campaign "${input.title}" (${PLATFORM_NAMES[input.platform]} link)`,
+      description: `Campaign "${input.title}" (${platformName(input.platform)} link)`,
       referenceType: 'CAMPAIGN',
       referenceId: input.campaignId,
       createdById: input.userId,

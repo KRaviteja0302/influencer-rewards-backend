@@ -5,12 +5,14 @@ import { logger } from './lib/logger';
 import { prisma } from './lib/prisma';
 import { closeRedis, getRedis } from './lib/redis';
 import { getStorage, repairLocalUploadUrls } from './lib/storage';
+import { refreshCustomPlatforms } from './modules/campaigns/fees';
 
 async function main() {
   await prisma.$connect();
   logger.info('database connected');
   getRedis();
   getStorage();
+  await refreshCustomPlatforms().catch((err: unknown) => logger.warn({ err }, 'could not load added apps'));
   await repairLocalUploadUrls().catch((err: unknown) => logger.warn({ err }, 'could not repair upload links'));
 
   const app = createApp();

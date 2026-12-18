@@ -8,7 +8,8 @@ import { pageMeta, skipTake } from '../../utils/pagination';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { hashPassword, revokeAllSessions } from '../auth/service';
 import { notifyUserAsync } from '../notifications/service';
-import { CAMPAIGN_PLATFORMS, platformOf } from '../campaigns/platform';
+import { CAMPAIGN_PLATFORMS, platformName, platformOf } from '../campaigns/platform';
+import { refreshCustomPlatforms } from '../campaigns/fees';
 import { recentForUser } from '../transactions/service';
 import type { AdminUsersQuery, CreateAdminBody, UpdateAdminBody } from './schema';
 
@@ -81,9 +82,13 @@ async function earningsByAppForUser(userId: string) {
     select: { id: true, reelUrl: true },
   });
   const platformById = new Map(campaigns.map((c) => [c.id, platformOf(c.reelUrl)]));
-  const out = new Map(CAMPAIGN_PLATFORMS.map((p) => [p, { platform: p, earnedPaise: 0, pendingPaise: 0, approvedCount: 0 }]));
+  type Row = { platform: string; name: string; earnedPaise: number; pendingPaise: number; approvedCount: number };
+  const blank = (p: string): Row => ({ platform: p, name: platformName(p), earnedPaise: 0, pendingPaise: 0, approvedCount: 0 });
+  const out = new Map<string, Row>(CAMPAIGN_PLATFORMS.map((p) => [p, blank(p)]));
   for (const g of groups) {
-    const row = out.get(platformById.get(g.campaignId) ?? 'INSTAGRAM')!;
+    const p = platformById.get(g.campaignId) ?? 'INSTAGRAM';
+    if (!out.has(p)) out.set(p, blank(p));
+    const row = out.get(p)!;
     const sum = Number(g._sum.rewardPaise ?? 0n);
     if (g.status === 'APPROVED') {
       row.earnedPaise += sum;
@@ -228,6 +233,7 @@ export async function putConfig(key: string, value: unknown, ctx: AuditContext) 
     update: { value: parsed, updatedById: ctx.actorId ?? null },
   });
   invalidateConfigCache(key);
+  if (key === 'campaign.customPlatforms') await refreshCustomPlatforms();
   await writeAudit(ctx, { action: 'CONFIG_UPDATED', entityType: 'SYSTEM_CONFIG', entityId: key, before: before?.value ?? null, after: row.value });
   return { key: row.key, value: row.value, description: row.description, updatedAt: row.updatedAt };
 }

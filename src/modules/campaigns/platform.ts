@@ -1,7 +1,59 @@
 import type { ActivityInput } from './schema';
 
 export const CAMPAIGN_PLATFORMS = ['INSTAGRAM', 'YOUTUBE', 'FACEBOOK', 'GOOGLE_REVIEW', 'X'] as const;
-export type CampaignPlatform = (typeof CAMPAIGN_PLATFORMS)[number];
+export type BuiltinPlatform = (typeof CAMPAIGN_PLATFORMS)[number];
+/** A built-in app, or the key of an app the admin added in the panel (e.g. SNAPCHAT). */
+export type CampaignPlatform = BuiltinPlatform | (string & {});
+/** Campaign whose app was removed by the admin. */
+export const OTHER_PLATFORM = 'OTHER';
+
+export const isBuiltin = (p: string): p is BuiltinPlatform => (CAMPAIGN_PLATFORMS as readonly string[]).includes(p);
+
+const BUILTIN_NAMES: Record<BuiltinPlatform, string> = {
+  INSTAGRAM: 'Instagram',
+  YOUTUBE: 'YouTube',
+  FACEBOOK: 'Facebook',
+  GOOGLE_REVIEW: 'Google review',
+  X: 'X (Twitter)',
+};
+
+/** App added by the admin in the panel. Stored in system config `campaign.customPlatforms`. */
+export interface CustomPlatform {
+  key: string;
+  name: string;
+  domains: string[];
+  enabled: boolean;
+  feePaise: number;
+  rewardPaise: number;
+  instructions?: string;
+}
+
+// Kept in memory so links can be checked without a database call; refreshed when the admin saves.
+let customPlatforms: CustomPlatform[] = [];
+export function setCustomPlatforms(list: CustomPlatform[]) {
+  customPlatforms = list;
+}
+export const getCustomPlatforms = (): CustomPlatform[] => customPlatforms;
+export const findCustom = (key: string): CustomPlatform | undefined => customPlatforms.find((c) => c.key === key);
+
+export function platformName(p: string): string {
+  if (isBuiltin(p)) return BUILTIN_NAMES[p];
+  return findCustom(p)?.name ?? 'Link';
+}
+
+/**
+ * Links of admin-added apps: only on the saved websites, and never a link that carries another
+ * address (…?url=https://…, /redirect, /out …), because the campaign link sends users there.
+ */
+const CUSTOM_BLOCKED_PATH = /(^|\/)(redirect|redir|url|out|away|exit|go|link|l\.php|r)(\/|\.php|$)/i;
+function detectCustom(url: URL, host: string): string | null {
+  const rest = decodeURIComponent(`${url.pathname}${url.search}`).toLowerCase();
+  if (rest.includes('http:') || rest.includes('https:') || rest.includes('//') || CUSTOM_BLOCKED_PATH.test(url.pathname)) return null;
+  for (const c of customPlatforms) {
+    if (c.domains.some((d) => host === d || host.endsWith(`.${d}`))) return c.key;
+  }
+  return null;
+}
 
 const YOUTUBE_PATHS = /^\/(watch$|shorts\/|live\/|playlist$|channel\/|c\/|user\/|@)/i;
 /** Facebook paths that can bounce a visitor to another site or to a login page. */
@@ -54,13 +106,17 @@ export function detectPlatform(link: string): CampaignPlatform | null {
     case 'google.co.in':
       return /^\/maps(\/|$)/.test(path) ? 'GOOGLE_REVIEW' : null;
     default:
-      return null;
+      try {
+        return detectCustom(url, host);
+      } catch {
+        return null; // bad % encoding
+      }
   }
 }
 
-/** Platform of an already stored campaign (older rows are always Instagram). */
+/** Platform of an already stored campaign. Old Instagram rows always match; a removed app shows as OTHER. */
 export function platformOf(link: string): CampaignPlatform {
-  return detectPlatform(link) ?? 'INSTAGRAM';
+  return detectPlatform(link) ?? OTHER_PLATFORM;
 }
 
 /**
@@ -72,7 +128,7 @@ export const isRewardFree = (platform: CampaignPlatform): boolean => platform ==
 export const NO_REVIEW_REWARD_MESSAGE =
   'Google does not allow paid reviews, so a Google review campaign cannot have a reward, budget or custom activities';
 
-const DEFAULT_ACTIVITY: Record<CampaignPlatform, { title: string; instructions: string }> = {
+const DEFAULT_ACTIVITY: Record<BuiltinPlatform, { title: string; instructions: string }> = {
   INSTAGRAM: {
     title: 'Engage with the reel',
     instructions: 'Open the reel, like / comment / share as the creator asks, then upload a screenshot as proof.',
@@ -116,7 +172,14 @@ export function googleVisitActivity(rewardPaise: number): ActivityInput {
 export function defaultActivity(platform: CampaignPlatform, rewardPaise: number): ActivityInput {
   return {
     type: 'CUSTOM',
-    ...DEFAULT_ACTIVITY[platform],
+    ...(isBuiltin(platform)
+      ? DEFAULT_ACTIVITY[platform]
+      : {
+          title: `Open the link on ${platformName(platform)}`,
+          instructions:
+            findCustom(platform)?.instructions ||
+            `Open the link on ${platformName(platform)}, do what the creator asks, then upload a screenshot as proof.`,
+        }),
     rewardPaise: isRewardFree(platform) ? 0 : rewardPaise,
     requiresEvidence: true,
     maxPerUser: 1,

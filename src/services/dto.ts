@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { remainingBudget } from '../lib/money';
-import { platformOf } from '../modules/campaigns/platform';
+import { platformName, platformOf } from '../modules/campaigns/platform';
 import { maskAccountNumber, maskPhone, toNum } from '../utils/response';
 
 // ───────────────────────────── Users ─────────────────────────────
@@ -132,6 +132,7 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
     imageUrl: c.imageUrl,
     reelUrl: c.reelUrl,
     platform: platformOf(c.reelUrl),
+    platformName: platformName(platformOf(c.reelUrl)),
     status: c.status,
     rejectionReason: opts.publicView ? null : c.rejectionReason,
     startDate: c.startDate,
@@ -182,7 +183,7 @@ export function submissionDTO(s: SubmissionWithRelations) {
     createdAt: s.createdAt,
     evidenceFiles: s.evidenceFiles.map((e) => ({ id: e.id, url: e.url, mimeType: e.mimeType, sizeBytes: e.sizeBytes })),
     activity: { id: s.activity.id, type: s.activity.type, title: s.activity.title },
-    campaign: { id: s.campaign.id, title: s.campaign.title, imageUrl: s.campaign.imageUrl, platform: platformOf(s.campaign.reelUrl) },
+    campaign: { id: s.campaign.id, title: s.campaign.title, imageUrl: s.campaign.imageUrl, platform: platformOf(s.campaign.reelUrl), platformName: platformName(platformOf(s.campaign.reelUrl)) },
   };
 }
 

@@ -1,8 +1,9 @@
 import type { RewardRule } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { otpRequestBody, otpVerifyBody, passwordBody } from '../src/modules/auth/schema';
 import { createCampaignBody } from '../src/modules/campaigns/schema';
-import { defaultActivity, detectPlatform } from '../src/modules/campaigns/platform';
+import { defaultActivity, detectPlatform, platformName, setCustomPlatforms } from '../src/modules/campaigns/platform';
+import { validateConfigValue } from '../src/services/systemConfig';
 import { canTransition, computeAutoStatus } from '../src/modules/campaigns/status';
 import { createSubmissionBody } from '../src/modules/activities/schema';
 import { validateActivitiesAgainstRules } from '../src/modules/rewards/service';
@@ -223,5 +224,44 @@ describe('misc validation', () => {
     expect(severityFor(21, 20)).toBe('MEDIUM');
     expect(severityFor(60, 20)).toBe('HIGH');
     expect(severityFor(100, 20)).toBe('CRITICAL');
+  });
+});
+
+describe('apps added by the admin', () => {
+  const snap = { key: 'SNAPCHAT', name: 'Snapchat', domains: ['snapchat.com'], enabled: true, feePaise: 5000, rewardPaise: 500 };
+  beforeAll(() => setCustomPlatforms([snap]));
+  afterAll(() => setCustomPlatforms([]));
+
+  it.each(['https://www.snapchat.com/add/someone', 'https://story.snapchat.com/s/abc', 'https://snapchat.com/spotlight/xyz?share_id=1'])('accepts %s', (u) =>
+    expect(detectPlatform(u)).toBe('SNAPCHAT'));
+
+  it.each([
+    'https://snapchat.com/redirect?to=x',
+    'https://snapchat.com/a?url=https://evil.com',
+    'https://snapchat.com/a?u=https%3A%2F%2Fevil.com',
+    'https://snapchat.com//evil.com',
+    'https://snapchat.com.evil.com/a',
+    'https://evilsnapchat.com/a',
+    'http://snapchat.com/a',
+  ])('refuses %s', (u) => expect(detectPlatform(u)).toBeNull());
+
+  it('names and default task use the admin name', () => {
+    expect(platformName('SNAPCHAT')).toBe('Snapchat');
+    expect(platformName('GONE')).toBe('Link');
+    expect(defaultActivity('SNAPCHAT', 500)).toMatchObject({ title: 'Open the link on Snapchat', rewardPaise: 500 });
+  });
+
+  it('checks what the admin saves', () => {
+    const ok = validateConfigValue('campaign.customPlatforms', [{ ...snap, domains: ['https://www.Snapchat.com/'] }]) as { domains: string[] }[];
+    expect(ok[0].domains).toEqual(['snapchat.com']);
+    for (const bad of [
+      [{ ...snap, key: 'INSTAGRAM' }],
+      [{ ...snap, domains: ['bit.ly'] }],
+      [{ ...snap, domains: ['m.youtube.com'] }],
+      [{ ...snap, domains: ['localhost'] }],
+      [snap, { ...snap, key: 'SNAP2' }],
+    ]) {
+      expect(() => validateConfigValue('campaign.customPlatforms', bad)).toThrow();
+    }
   });
 });

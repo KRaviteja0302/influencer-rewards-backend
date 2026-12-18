@@ -16,6 +16,16 @@ export const CONFIG_DEFAULTS = {
     'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
     number
   >,
+  // Apps the admin added in the panel (name, websites, on/off, price, reward). See campaigns/platform.ts.
+  'campaign.customPlatforms': [] as {
+    key: string;
+    name: string;
+    domains: string[];
+    enabled: boolean;
+    feePaise: number;
+    rewardPaise: number;
+    instructions?: string;
+  }[],
   // On/off switch per app. Off = influencers cannot create new campaigns for that app.
   'campaign.platformsEnabled': { INSTAGRAM: true, YOUTUBE: true, FACEBOOK: true, GOOGLE_REVIEW: true, X: false } as Record<
     'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
@@ -45,6 +55,25 @@ const positiveInt = z.number().int().positive();
 const rewardPaise = z.number().int().min(100).max(100_000);
 /** ₹0 (free) up to ₹1,00,000 per link. */
 const feePaise = z.number().int().min(0).max(10_000_000);
+
+const RESERVED_KEYS = new Set(['INSTAGRAM', 'YOUTUBE', 'FACEBOOK', 'GOOGLE_REVIEW', 'GOOGLE_VISIT', 'X', 'OTHER']);
+/** Sites that already have their own checks, and link shorteners (they can send users anywhere). */
+const BLOCKED_DOMAINS = [
+  'instagram.com', 'instagr.am', 'youtube.com', 'youtu.be', 'facebook.com', 'fb.watch', 'fb.com', 'x.com', 'twitter.com',
+  'google.com', 'google.co.in', 'g.page', 'goo.gl', 'app.goo.gl', 'bit.ly', 't.co', 'tinyurl.com', 'rb.gy', 'cutt.ly',
+  'is.gd', 'ow.ly', 'buff.ly', 'shorturl.at', 'lnkd.in', 'linktr.ee', 'onrender.com',
+];
+const customDomain = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform((d) => d.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, ''))
+  .pipe(
+    z
+      .string()
+      .regex(/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/, 'Enter a website like snapchat.com')
+      .refine((d) => !BLOCKED_DOMAINS.some((b) => d === b || d.endsWith(`.${b}`)), 'This website cannot be added here'),
+  );
 /** Value validators for known keys (unknown keys accept any JSON). */
 export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
   'campaign.autoApprove': z.boolean(),
@@ -58,6 +87,33 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
     // X is optional so prices saved before X was added still load.
     .object({ INSTAGRAM: feePaise, YOUTUBE: feePaise, FACEBOOK: feePaise, GOOGLE_REVIEW: feePaise, X: feePaise.optional() })
     .strict(),
+  'campaign.customPlatforms': z
+    .array(
+      z
+        .object({
+          key: z.string().regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Key: capital letters, numbers or _'),
+          name: z.string().trim().min(2).max(40),
+          domains: z.array(customDomain).min(1).max(5),
+          enabled: z.boolean(),
+          feePaise,
+          rewardPaise,
+          instructions: z.string().trim().max(500).optional(),
+        })
+        .strict(),
+    )
+    .max(20)
+    .superRefine((list, ctx) => {
+      const keys = new Set<string>();
+      const domains = new Set<string>();
+      list.forEach((c, i) => {
+        if (RESERVED_KEYS.has(c.key) || keys.has(c.key)) ctx.addIssue({ code: 'custom', path: [i, 'key'], message: `The name ${c.name} is already used` });
+        keys.add(c.key);
+        for (const d of c.domains) {
+          if (domains.has(d)) ctx.addIssue({ code: 'custom', path: [i, 'domains'], message: `${d} is used by two apps` });
+          domains.add(d);
+        }
+      });
+    }),
   'campaign.platformsEnabled': z
     .object({
       INSTAGRAM: z.boolean(),
@@ -103,6 +159,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
+  'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
