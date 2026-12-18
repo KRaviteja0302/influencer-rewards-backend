@@ -18,7 +18,7 @@ import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
-import { COUNT_TASKS, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
+import { allowedCounts, COUNT_TASKS, countPricePaise, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
 import { chargeCampaignFee, getEnabled, getFees, refreshCustomPlatforms, refundCampaignFee } from './fees';
 import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
@@ -150,9 +150,12 @@ export async function fees(user: Express.AuthUser) {
     platform: TASK_PLATFORM[t],
     name: TASK_LABELS[t].name,
     unit: TASK_LABELS[t].unit,
-    pricePaise: tasks[t].pricePaise,
-    min: tasks[t].min,
-    max: tasks[t].max,
+    // Each choice with its full price, e.g. 50 likes ₹20, 100 likes ₹40. The app shows only these.
+    options: allowedCounts(tasks[t]).map((count) => ({ count, pricePaise: countPricePaise(tasks[t], count)! })),
+    // For apps built before options: price per person, smallest and largest count.
+    pricePaise: Math.round(tasks[t].pricePaise / tasks[t].size),
+    min: tasks[t].size,
+    max: tasks[t].size * tasks[t].maxPacks,
     watchMinutes: t === 'YOUTUBE_LONG' ? (tasks[t].watchMinutes ?? 15) : null,
   }));
   return { feesPaise, enabled, custom, countTasks, availablePaise };
@@ -190,8 +193,12 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
       const message = `${TASK_LABELS[target.task].name} is turned off right now`;
       throw ApiError.validation(message, [{ path: 'target', message }]);
     }
-    if (target.count < s.min || target.count > s.max) {
-      const message = `Choose between ${s.min} and ${s.max} ${TASK_LABELS[target.task].unit}`;
+    if (countPricePaise(s, target.count) === null) {
+      const choices = allowedCounts(s);
+      const message =
+        choices.length === 1
+          ? `One link gets ${s.size} ${TASK_LABELS[target.task].unit}. Please choose ${s.size}`
+          : `Choose ${choices.slice(0, 3).join(', ')}${choices.length > 3 ? ' … ' + choices[choices.length - 1] : ''} ${TASK_LABELS[target.task].unit}`;
       throw ApiError.validation(message, [{ path: 'target', message }]);
     }
     if (body.activities || body.rewardPaise !== undefined || body.budgetPaise !== undefined) {
@@ -204,7 +211,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     throw ApiError.validation(message, [{ path: 'target', message }]);
   }
   const targetSetting = target ? tasks[target.task] : null;
-  const targetFee = target && targetSetting ? BigInt(target.count) * BigInt(targetSetting.pricePaise) : undefined;
+  const targetFee = target && targetSetting ? BigInt(countPricePaise(targetSetting, target.count)!) : undefined;
 
   // Simple form (title + link): the admin sets the reward per app in the web panel.
   const adminReward = (body.rewardPaise === undefined && !body.activities) || !!target;
@@ -374,10 +381,14 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
       const fresh = await tx.campaign.findUniqueOrThrow({ where: { id: campaignId }, select: { status: true, feePaise: true } });
       if (fresh.status !== 'REJECTED') throw ApiError.conflict('Campaign status changed, please retry');
       if (fresh.feePaise === 0n) {
-        // Count-based: charged again at today's price per person.
+        // Count-based: charged again at today's price per link (same share of a link if the size changed).
         const task = COUNT_TASKS.find((t) => t === campaign.targetTask);
         const count = campaign.targetCount ?? 0;
-        const amount = task && count > 0 ? BigInt(count) * BigInt((await getCountTasks())[task].pricePaise) : undefined;
+        let amount: bigint | undefined;
+        if (task && count > 0) {
+          const s = (await getCountTasks())[task];
+          amount = BigInt(countPricePaise(s, count) ?? Math.ceil((count * s.pricePaise) / s.size));
+        }
         feePaise = await chargeCampaignFee(tx, {
           userId,
           campaignId,

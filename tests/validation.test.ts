@@ -4,7 +4,7 @@ import { otpRequestBody, otpVerifyBody, passwordBody } from '../src/modules/auth
 import { createCampaignBody } from '../src/modules/campaigns/schema';
 import { defaultActivity, detectPlatform, platformName, setCustomPlatforms } from '../src/modules/campaigns/platform';
 import { validateConfigValue } from '../src/services/systemConfig';
-import { countTaskActivity, enabledTasksFor, targetLabel } from '../src/modules/campaigns/countTasks';
+import { allowedCounts, countPricePaise, countTaskActivity, enabledTasksFor, targetLabel } from '../src/modules/campaigns/countTasks';
 import { canTransition, computeAutoStatus } from '../src/modules/campaigns/status';
 import { createSubmissionBody } from '../src/modules/activities/schema';
 import { validateActivitiesAgainstRules } from '../src/modules/rewards/service';
@@ -269,14 +269,33 @@ describe('apps added by the admin', () => {
 
 describe('count-based campaigns', () => {
   const tasks = {
-    INSTAGRAM_LIKE: { enabled: true, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
-    YOUTUBE_SHORT: { enabled: false, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
-    YOUTUBE_LONG: { enabled: true, pricePaise: 100, rewardPaise: 60, min: 20, max: 1000, watchMinutes: 15 },
+    INSTAGRAM_LIKE: { enabled: true, size: 50, pricePaise: 2000, rewardPaise: 25, maxPacks: 3 },
+    YOUTUBE_SHORT: { enabled: false, size: 50, pricePaise: 2000, rewardPaise: 25, maxPacks: 1 },
+    YOUTUBE_LONG: { enabled: true, size: 20, pricePaise: 2000, rewardPaise: 60, maxPacks: 1, watchMinutes: 15 },
   };
   it('admin settings are checked', () => {
     expect(() => validateConfigValue('campaign.countTasks', tasks)).not.toThrow();
-    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, min: 500, max: 100 } })).toThrow();
+    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, maxPacks: 0 } })).toThrow();
+    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, size: 0 } })).toThrow();
     expect(() => validateConfigValue('campaign.countTasks', { ...tasks, YOUTUBE_LONG: { ...tasks.YOUTUBE_LONG, watchMinutes: undefined } })).toThrow();
+  });
+  it('old settings (price per person) become a price per link', () => {
+    const old = {
+      INSTAGRAM_LIKE: { enabled: true, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+      YOUTUBE_SHORT: { enabled: false, pricePaise: 40, rewardPaise: 25, min: 50, max: 1000 },
+      YOUTUBE_LONG: { enabled: false, pricePaise: 100, rewardPaise: 60, min: 20, max: 500, watchMinutes: 15 },
+    };
+    const v = validateConfigValue('campaign.countTasks', old) as unknown as typeof tasks;
+    expect(v.INSTAGRAM_LIKE).toEqual({ enabled: true, size: 50, pricePaise: 2000, rewardPaise: 25, maxPacks: 20 });
+    expect(v.YOUTUBE_LONG).toEqual({ enabled: false, size: 20, pricePaise: 2000, rewardPaise: 60, maxPacks: 25, watchMinutes: 15 });
+  });
+  it('price per link: 50 likes ₹20, 100 likes ₹40, other counts refused', () => {
+    expect(allowedCounts(tasks.INSTAGRAM_LIKE)).toEqual([50, 100, 150]);
+    expect(countPricePaise(tasks.INSTAGRAM_LIKE, 50)).toBe(2000);
+    expect(countPricePaise(tasks.INSTAGRAM_LIKE, 100)).toBe(4000);
+    expect(countPricePaise(tasks.INSTAGRAM_LIKE, 75)).toBeNull();
+    expect(countPricePaise(tasks.INSTAGRAM_LIKE, 200)).toBeNull();
+    expect(countPricePaise(tasks.YOUTUBE_SHORT, 100)).toBeNull();
   });
   it('tasks per app and what users do', () => {
     expect(enabledTasksFor('INSTAGRAM', tasks)).toEqual(['INSTAGRAM_LIKE']);

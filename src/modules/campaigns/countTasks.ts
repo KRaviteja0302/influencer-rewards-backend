@@ -4,7 +4,7 @@ import type { CampaignPlatform } from './platform';
 
 /**
  * Count-based campaigns: the influencer picks a task and how many people (e.g. 100 likes).
- * Price = count × price per person (admin sets), taken from the wallet. Each user gets the reward;
+ * One link = `size` people for the admin's price (e.g. 50 likes = ₹20); up to `maxPacks` times. Each user gets the reward;
  * the budget is count × reward, so the campaign stops by itself once that many are paid.
  */
 export const COUNT_TASKS = ['INSTAGRAM_LIKE', 'YOUTUBE_SHORT', 'YOUTUBE_LONG'] as const;
@@ -31,6 +31,19 @@ export async function getCountTasks(): Promise<Record<CountTask, CountTaskSettin
 /** Tasks switched on for this app. When any are on, the influencer must choose one with a count. */
 export function enabledTasksFor(platform: CampaignPlatform, tasks: Record<CountTask, CountTaskSetting>): CountTask[] {
   return COUNT_TASKS.filter((t) => TASK_PLATFORM[t] === platform && tasks[t].enabled);
+}
+
+/** Counts the influencer can choose: 50, 100, 150 … (size × 1 … size × maxPacks). */
+export function allowedCounts(s: CountTaskSetting): number[] {
+  return Array.from({ length: s.maxPacks }, (_, i) => s.size * (i + 1));
+}
+
+/** Price for `count` people, or null when the count is not one of the allowed counts. */
+export function countPricePaise(s: CountTaskSetting, count: number): number | null {
+  if (count % s.size !== 0) return null;
+  const packs = count / s.size;
+  if (packs < 1 || packs > s.maxPacks) return null;
+  return packs * s.pricePaise;
 }
 
 /** What each user does, and the reward for it. */
