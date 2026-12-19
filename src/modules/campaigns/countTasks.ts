@@ -1,7 +1,6 @@
 import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import type { ActivityInput } from './schema';
-import { ApiError } from '../../utils/ApiError';
-import { getFees, platformFeeOn } from './fees';
+import { getFees, platformFeeOn, priceTooLow } from './fees';
 import type { CampaignPlatform } from './platform';
 
 /**
@@ -64,7 +63,7 @@ export async function countDeal(s: CountTaskSetting, count: number) {
   const pricePaise = countPricePaise(s, count) ?? Math.ceil((count * s.pricePaise) / s.size);
   const platformFeePaise = countPlatformFee(s, count, pricePaise, await getConfig('campaign.platformFee'));
   const rewardPaise = Math.floor((pricePaise - platformFeePaise) / count);
-  if (rewardPaise < 1) throw ApiError.conflict('This cannot be posted right now because its price is set too low. Please contact support.', { reason: 'PRICE_TOO_LOW' });
+  if (rewardPaise < 1) throw priceTooLow();
   return { pricePaise, platformFeePaise, rewardPaise };
 }
 

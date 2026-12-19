@@ -224,7 +224,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.platformFee': 'Platform fee taken from inside the price, shown to influencers only: FIXED (paise per link) or PERCENT (of the price). 0 = no fee.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
-  'campaign.defaultBudgetPaise': 'Most money (paise) users can get from one link without a count (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
+  'campaign.defaultBudgetPaise': 'Not used any more: users of one link never get more than its price after the platform fee. Admins can change a campaign\'s budget later.',
   'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',
   'withdrawal.maxPaisePerDay': 'Maximum total withdrawal amount per user per calendar day (IST) in paise.',
   'withdrawal.maxOpenRequests': 'Maximum number of withdrawals a user can have in REQUESTED/APPROVED/PROCESSING at once.',

@@ -19,7 +19,7 @@ import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
 import { allowedCounts, COUNT_TASKS, countDeal, countPlatformFee, countPricePaise, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
-import { chargeCampaignFee, getEnabled, getFees, platformFeeOn, refreshCustomPlatforms, refundCampaignFee } from './fees';
+import { chargeCampaignFee, getEnabled, getFees, paidPeopleFor, platformFeeOn, priceTooLow, refreshCustomPlatforms, refundCampaignFee } from './fees';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, OTHER_PLATFORM, platformName, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
@@ -261,16 +261,13 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   // Count-based: the users share the price after the platform fee. Other links: the app's "Reward per user".
   const rewardPaise = deal ? deal.rewardPaise : rewardFree ? 0 : Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise')));
   // Google: the review is never paid; a separate visit-photo task can be (admin setting).
-  const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;
-  const defaultBudget = Number(await getConfig('campaign.defaultBudgetPaise'));
-  const budgetPaise =
-    target && targetSetting
-      ? target.count * rewardPaise
-      : rewardFree
-        ? visitPaise > 0
-          ? Math.max(defaultBudget, visitPaise)
-          : 0
-        : Math.max(defaultBudget, rewardPaise);
+  // Links without a count: only as many paid users as the price can pay after the platform fee.
+  const paidReward = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : rewardPaise;
+  const people = target ? target.count : await paidPeopleFor(platform, paidReward);
+  // The unpaid review can be posted without the visit task; every other link needs at least one paid user.
+  if (!rewardFree && people < 1) throw priceTooLow();
+  const visitPaise = rewardFree && people > 0 ? paidReward : 0;
+  const budgetPaise = people * (rewardFree ? visitPaise : rewardPaise);
   const activities =
     target && targetSetting
       ? [countTaskActivity(target.task, targetSetting, rewardPaise)]
@@ -409,6 +406,12 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
           await tx.campaign.update({ where: { id: campaignId }, data: { missingRefundPaise: reward } });
           await tx.campaignActivity.updateMany({ where: { campaignId }, data: { rewardPaise: reward } });
           await tx.campaignBudget.update({ where: { campaignId }, data: { totalPaise: reward * BigInt(count) } });
+        } else {
+          // Same reward, but only as many users as today's price can pay.
+          const reward = Math.max(0, ...campaign.activities.map((a) => Number(a.rewardPaise)));
+          const people = await paidPeopleFor(platform, reward);
+          if (reward > 0 && people < 1) throw priceTooLow();
+          await tx.campaignBudget.update({ where: { campaignId }, data: { totalPaise: BigInt(people * reward) } });
         }
         feePaise = await chargeCampaignFee(tx, {
           userId,

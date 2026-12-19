@@ -57,7 +57,7 @@ export const createCampaignBody = z
     activities: campaignFields.activities.optional(),
     /** Ignored: the admin sets the reward per app. Still accepted from older versions of the website. */
     rewardPaise: z.number().int().positive().max(100_000_000).optional(),
-    /** Ignored, like `activities`: the admin's settings decide (campaign.defaultBudgetPaise or count × reward). */
+    /** Ignored, like `activities`: the admin's settings decide (never more than the price after the platform fee). */
     budgetPaise: campaignFields.budgetPaise.optional(),
     /** Count-based campaign, e.g. { task: 'INSTAGRAM_LIKE', count: 100 }: price = count × price per person. */
     target: z

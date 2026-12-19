@@ -335,7 +335,7 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     // The old price saved here (₹20) must not be used any more.
     await set('campaign.countTasks', { INSTAGRAM_LIKE: { ...task, enabled: true, size: 20 }, YOUTUBE_SHORT: task, YOUTUBE_LONG: { ...task, watchMinutes: 15 } });
     await set('campaign.rewardsPaise', { INSTAGRAM: 100, YOUTUBE: 1000, FACEBOOK: 1000, X: 1000, GOOGLE_VISIT: 0 });
-    await set('campaign.defaultBudgetPaise', 5000);
+    await set('campaign.defaultBudgetPaise', 100_000_000); // old setting, must not matter
     await set('campaign.platformFee', { type: 'FIXED', value: 1000 });
     await set('campaign.autoApprove', true as never);
     const owner = await db.user.create({ data: { phone: `+91${phone++}`, role: 'INFLUENCER', influencer: { create: { displayName: 'Payer', verificationStatus: 'VERIFIED' } }, wallet: { create: {} } } });
@@ -356,7 +356,7 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
       actor,
     )) as { id: string };
     const b = await db.campaignBudget.findUniqueOrThrow({ where: { campaignId: yt.id }, include: { campaign: { include: { activities: true } } } });
-    expect(Number(b.totalPaise)).toBe(5000);
+    expect(Number(b.totalPaise)).toBe(9000); // (₹100 − ₹10 fee) ÷ ₹10 = 9 users
     expect(b.campaign.activities.map((a) => Number(a.rewardPaise))).toEqual([1000]);
 
     // One like is approved, one more is waiting.
@@ -374,8 +374,8 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     const audit = await adminMoneyAudit({});
     // Income ₹30 + ₹100 = ₹130, of which ₹20 platform fee. ₹1 reward → profit ₹129.
     expect(audit.period).toMatchObject({ topupsPaise: 50_000, incomePaise: 13_000, platformFeesPaise: 2000, rewardsPaidPaise: 100, rewardsWaitingPaise: 100, profitPaise: 12_900 });
-    // Bank ₹500 − influencer wallet ₹370 − user wallets ₹2 − still to pay (18 likes ₹18 + video ₹50) = ₹60.
-    expect(audit.now).toMatchObject({ bankShouldHavePaise: 50_000, liveRewardsPaise: 6800, yoursPaise: 6000 });
+    // Bank ₹500 − influencer wallet ₹370 − user wallets ₹2 − still to pay (18 likes ₹18 + video ₹90) = ₹20.
+    expect(audit.now).toMatchObject({ bankShouldHavePaise: 50_000, liveRewardsPaise: 10_800, yoursPaise: 2000 });
     expect(audit.now.influencerBalance.totalPaise).toBe(37_000);
 
     // ── ended early: the refund waits for the open screenshot, then comes exactly once ──
@@ -386,7 +386,7 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     await campaigns.cancel(owner.id, likes.id, actor);
     await processMissingRefunds();
     expect(await walletOf()).toBe(37_000); // one screenshot is not checked yet
-    expect((await adminMoneyAudit({})).now.yoursPaise).toBe(6000);
+    expect((await adminMoneyAudit({})).now.yoursPaise).toBe(2000);
     await submissions.approve(s2.id, undefined, actor);
     await Promise.all([processMissingRefunds(), processMissingRefunds(), processMissingRefunds()]);
     await processMissingRefunds();
@@ -395,7 +395,7 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(await db.campaign.findUniqueOrThrow({ where: { id: likes.id } })).toMatchObject({ refundedPaise: 1800n, platformFeePaise: 1000n });
     const after = await adminMoneyAudit({});
     expect(after.period).toMatchObject({ refundsPaise: 1800, platformFeesPaise: 2000, incomePaise: 11_200 });
-    expect(after.now).toMatchObject({ liveRewardsPaise: 5000, yoursPaise: 6000 });
+    expect(after.now).toMatchObject({ liveRewardsPaise: 9000, yoursPaise: 2000 });
 
     // ── the user's example: ₹30 for 50 likes = ₹0.40 each ──
     await set('campaign.countTasks', { INSTAGRAM_LIKE: { ...task, enabled: true, size: 50 }, YOUTUBE_SHORT: task, YOUTUBE_LONG: { ...task, watchMinutes: 15 } });
@@ -422,6 +422,28 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     await set('campaign.feesPaise', { ...fees, INSTAGRAM: 1000 });
     await expect(campaigns.create(owner.id, { ...body, expectedTotalPaise: 1000 } as never, actor)).rejects.toThrow('price is set too low');
     expect(await walletOf()).toBe(38_800);
+
+    // ── links without a count can never pay out more than the price after the fee ──
+    const rewards = { INSTAGRAM: 100, YOUTUBE: 1000, FACEBOOK: 1000, X: 1000, GOOGLE_VISIT: 3000 };
+    const google = { title: 'Cafe', reelUrl: 'https://maps.app.goo.gl/abcDEF123', expectedTotalPaise: 8000 };
+    const potOf = async (id: string) => {
+      const x = await db.campaign.findUniqueOrThrow({ where: { id }, include: { budget: true, activities: true } });
+      return { total: Number(x.budget!.totalPaise), rewards: x.activities.map((a) => Number(a.rewardPaise)).sort((m, n) => m - n) };
+    };
+    await set('campaign.rewardsPaise', rewards);
+    const visit = (await campaigns.create(owner.id, google as never, actor)) as { id: string };
+    expect(await potOf(visit.id)).toEqual({ total: 6000, rewards: [0, 3000] }); // (₹80 − ₹10) → 2 visits of ₹30
+    // Sent again after the price went down: fewer visits.
+    await reject(visit.id, 'Wrong place', actor);
+    await set('campaign.feesPaise', { ...fees, GOOGLE_REVIEW: 5000, FACEBOOK: 1500 });
+    await campaigns.update(owner.id, visit.id, { title: 'Cafe again' } as never, actor);
+    expect((await potOf(visit.id)).total).toBe(3000);
+    // Too little for a paid visit: only the unpaid review is posted.
+    await set('campaign.rewardsPaise', { ...rewards, GOOGLE_VISIT: 4500 });
+    const review = (await campaigns.create(owner.id, { ...google, expectedTotalPaise: 5000 } as never, actor)) as { id: string };
+    expect(await potOf(review.id)).toEqual({ total: 0, rewards: [0] });
+    // ₹15 − ₹10 = ₹5 cannot pay one ₹10 reward: refused.
+    await expect(campaigns.create(owner.id, { title: 'Post', reelUrl: 'https://www.facebook.com/page/posts/1', expectedTotalPaise: 1500 } as never, actor)).rejects.toThrow('price is set too low');
     invalidateConfigCache();
   });
 

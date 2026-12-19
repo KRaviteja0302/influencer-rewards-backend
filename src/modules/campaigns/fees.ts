@@ -48,6 +48,16 @@ export function platformFeeOn(price: bigint, f: { type: 'FIXED' | 'PERCENT'; val
   return fee < price ? fee : price;
 }
 
+/** Links without a count: how many users the price can pay after the platform fee, so a link never costs us money. */
+export async function paidPeopleFor(platform: CampaignPlatform, rewardPaise: number): Promise<number> {
+  const price = await feeFor(platform);
+  const left = price - platformFeeOn(price, await getConfig('campaign.platformFee'));
+  return rewardPaise > 0 ? Number(left / BigInt(rewardPaise)) : 0;
+}
+
+export const priceTooLow = () =>
+  ApiError.conflict('This cannot be posted right now because its price is set too low. Please contact support.', { reason: 'PRICE_TOO_LOW' });
+
 /** Takes the price (the platform fee is inside it) from the wallet and returns it. Call inside withTx, after the campaign row exists. */
 export async function chargeCampaignFee(
   tx: Tx,
