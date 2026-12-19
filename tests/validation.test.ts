@@ -5,6 +5,8 @@ import { createCampaignBody } from '../src/modules/campaigns/schema';
 import { defaultActivity, detectPlatform, platformName, setCustomPlatforms } from '../src/modules/campaigns/platform';
 import { validateConfigValue } from '../src/services/systemConfig';
 import { allowedCounts, countPricePaise, countTaskActivity, enabledTasksFor, targetLabel } from '../src/modules/campaigns/countTasks';
+import { platformFeeOn } from '../src/modules/campaigns/fees';
+import { availableSlots, batchOf } from '../src/modules/slots/allocation';
 import { canTransition, computeAutoStatus } from '../src/modules/campaigns/status';
 import { createSubmissionBody } from '../src/modules/activities/schema';
 import { validateActivitiesAgainstRules } from '../src/modules/rewards/service';
@@ -308,5 +310,21 @@ describe('count-based campaigns', () => {
     const ok = createCampaignBody.safeParse({ title: 'My post', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 100 } });
     expect(ok.success).toBe(true);
     expect(createCampaignBody.safeParse({ title: 'My post', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'TIKTOK', count: 1 } }).success).toBe(false);
+  });
+});
+
+describe('platform fee and slot maths', () => {
+  it('fixed or percent, never on a free link', () => {
+    expect(platformFeeOn(10_000n, { type: 'FIXED', value: 500 })).toBe(500n);
+    expect(platformFeeOn(10_000n, { type: 'PERCENT', value: 10 })).toBe(1_000n);
+    expect(platformFeeOn(255n, { type: 'PERCENT', value: 10 })).toBe(26n);
+    expect(platformFeeOn(0n, { type: 'FIXED', value: 500 })).toBe(0n);
+    expect(() => validateConfigValue('campaign.platformFee', { type: 'PERCENT', value: 10 })).not.toThrow();
+    expect(() => validateConfigValue('campaign.platformFee', { type: 'PERCENT', value: 101 })).toThrow();
+    expect(() => validateConfigValue('campaign.platformFee', { type: 'FIXED', value: -1 })).toThrow();
+  });
+  it('available = total - completed - reserved; slot 51 is in batch 2', () => {
+    expect(availableSlots({ totalSlots: 50, completedSlots: 10, reservedSlots: 25 })).toBe(15);
+    expect([1, 50, 51, 100, 101].map((n) => batchOf(n, 50))).toEqual([1, 1, 2, 2, 3]);
   });
 });

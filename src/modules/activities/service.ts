@@ -12,6 +12,7 @@ import { syncOne } from '../campaigns/status';
 import { duplicateEvidenceMap, storeEvidenceFiles } from '../evidence/service';
 import { checkDuplicateEvidence } from '../fraud/service';
 import { notifyUserAsync } from '../notifications/service';
+import { attachProof, claimSlotForProof, finishIfFull, finishSlot, sendNotices, type SlotNotice } from '../slots/allocation';
 import { applyLedgerOp, lockBudget, lockRow, lockWallet, saveBudget } from '../wallet/ledger';
 import type { AdminSubmissionsQuery, CreateSubmissionBody, MySubmissionsQuery } from './schema';
 
@@ -40,6 +41,7 @@ export async function createSubmission(
   clientKey: string,
   actor: AuditContext,
 ) {
+  const receivedAt = new Date();
   const idemKey = scopedSubmissionKey(userId, clientKey);
   const replay = await prisma.activitySubmission.findUnique({ where: { idempotencyKey: idemKey }, include: submissionInclude });
   if (replay) return submissionDTO(replay);
@@ -72,9 +74,13 @@ export async function createSubmission(
   const stored: UploadedImage[] = await storeEvidenceFiles(files);
   const submissionId = crypto.randomUUID();
   const reward = activity.rewardPaise;
+  let slotNotices: SlotNotice[] = [];
 
   try {
     await withTx(async (tx) => {
+      // Count-based campaign: only someone holding a slot may send proof.
+      const slot = await claimSlotForProof(tx, campaign.id, userId, receivedAt);
+      slotNotices = slot?.notices ?? [];
       const budget = await lockBudget(tx, campaign.id);
       const count = await tx.activitySubmission.count({
         where: { userId, activityId: activity.id, status: { in: ['PENDING', 'APPROVED'] } },
@@ -108,6 +114,7 @@ export async function createSubmission(
           idempotencyKey: idemKey,
         },
       });
+      if (slot) await attachProof(tx, slot.reservationId, submissionId);
       if (stored.length) {
         await tx.evidenceFile.createMany({
           data: stored.map((f) => ({ submissionId, storageKey: f.key, url: f.url, mimeType: f.mimeType, sizeBytes: f.sizeBytes, sha256: f.sha256 })),
@@ -150,6 +157,7 @@ export async function createSubmission(
     throw err;
   }
 
+  sendNotices(campaign, slotNotices);
   await checkDuplicateEvidence({ submissionId, userId, sha256s: stored.map((s) => s.sha256) });
   return submissionDTO(await loadSubmission(submissionId));
 }
@@ -234,6 +242,7 @@ export async function approve(id: string, note: string | undefined, actor: Audit
     const s = await tx.activitySubmission.findUniqueOrThrow({ where: { id }, include: { activity: { select: { title: true } }, campaign: { select: { title: true } } } });
     if (s.status !== 'PENDING') throw ApiError.conflict(`Submission already ${s.status}`);
 
+    const slotNotices = await finishSlot(tx, s.campaignId, id, 'COMPLETED');
     let walletAvailablePaise: bigint | null = null;
     if (s.rewardPaise > 0n) {
       const budget = await lockBudget(tx, s.campaignId);
@@ -265,8 +274,10 @@ export async function approve(id: string, note: string | undefined, actor: Audit
       },
       tx,
     );
-    return s;
+    return { ...s, slotNotices };
   });
+  sendNotices({ id: result.campaignId, title: result.campaign.title }, result.slotNotices);
+  await finishIfFull(result.campaignId);
   const paid = result.rewardPaise > 0n;
   notifyUserAsync(result.userId, {
     type: paid ? 'REWARD' : 'CAMPAIGN',
@@ -283,8 +294,10 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
   const reviewerId = actor.actorId ?? null;
   const result = await withTx(async (tx) => {
     if (!(await lockRow(tx, 'activity_submissions', id))) throw ApiError.notFound('Submission not found');
-    const s = await tx.activitySubmission.findUniqueOrThrow({ where: { id }, include: { activity: { select: { title: true } } } });
+    const s = await tx.activitySubmission.findUniqueOrThrow({ where: { id }, include: { activity: { select: { title: true } }, campaign: { select: { title: true } } } });
     if (s.status !== 'PENDING') throw ApiError.conflict(`Submission already ${s.status}`);
+    // The slot goes back and the next waiting person gets it.
+    const slotNotices = await finishSlot(tx, s.campaignId, id, 'FAILED');
 
     if (s.rewardPaise > 0n) {
       const budget = await lockBudget(tx, s.campaignId);
@@ -305,8 +318,9 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
       { action: 'SUBMISSION_REJECTED', entityType: 'SUBMISSION', entityId: id, before: { status: 'PENDING' }, after: { status: 'REJECTED', reason, rewardPaise: s.rewardPaise } },
       tx,
     );
-    return s;
+    return { ...s, slotNotices };
   });
+  sendNotices({ id: result.campaignId, title: result.campaign.title }, result.slotNotices);
   notifyUserAsync(result.userId, {
     type: result.rewardPaise > 0n ? 'REWARD' : 'CAMPAIGN',
     title: 'Submission rejected',

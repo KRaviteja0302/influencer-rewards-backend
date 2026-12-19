@@ -65,6 +65,8 @@ export const createCampaignBody = z
       .object({ task: z.enum(['INSTAGRAM_LIKE', 'YOUTUBE_SHORT', 'YOUTUBE_LONG']), count: z.number().int().min(1).max(100_000) })
       .strict()
       .optional(),
+    /** Price + platform fee the influencer saw. Refused if it is not today's amount. */
+    expectedTotalPaise: z.number().int().min(0).max(1_000_000_000_000).optional(),
   })
   .strict()
   .refine((v) => !v.startDate || !v.endDate || v.endDate > v.startDate, { message: 'endDate must be after startDate', path: ['endDate'] })
@@ -101,6 +103,9 @@ export type StatsQuery = z.infer<typeof statsQuery>;
 
 export const campaignSubmissionsQuery = paginationQuery.extend({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional() });
 export type CampaignSubmissionsQuery = z.infer<typeof campaignSubmissionsQuery>;
+
+export const batchesQuery = z.object({ batch: z.coerce.number().int().min(1).max(100_000).default(1) });
+export type BatchesQuery = z.infer<typeof batchesQuery>;
 
 export const idParam = z.object({ id: z.string().uuid() });
 

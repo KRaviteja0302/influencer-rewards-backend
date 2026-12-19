@@ -166,12 +166,13 @@ model User {
   clickEvents         ClickEvent[]
   conversions         Conversion[]
   activitySubmissions ActivitySubmission[]
+  reservations        CampaignReservation[]
   withdrawals         Withdrawal[]
   packageRequests     PackageRequest[]
   walletTopups        WalletTopup[]
   notifications       Notification[]
-  fraudFlags          FraudFlag[]          @relation("FlaggedUser")
-  auditLogs           AuditLog[]           @relation("Actor")
+  fraudFlags          FraudFlag[]           @relation("FlaggedUser")
+  auditLogs           AuditLog[]            @relation("Actor")
 
   @@index([role, status])
   @@map("users")
@@ -282,29 +283,33 @@ model AdminUser {
 // ───────────────────────────── Campaigns ─────────────────────────────
 
 model Campaign {
-  id              String         @id @default(uuid()) @db.Uuid
-  influencerId    String         @map("influencer_id") @db.Uuid
-  title           String         @db.VarChar(150)
-  description     String
-  instructions    String?
-  imageUrl        String?        @map("image_url")
-  reelUrl         String         @map("reel_url")
-  status          CampaignStatus @default(PENDING_APPROVAL)
-  rejectionReason String?        @map("rejection_reason")
+  id               String         @id @default(uuid()) @db.Uuid
+  influencerId     String         @map("influencer_id") @db.Uuid
+  title            String         @db.VarChar(150)
+  description      String
+  instructions     String?
+  imageUrl         String?        @map("image_url")
+  reelUrl          String         @map("reel_url")
+  status           CampaignStatus @default(PENDING_APPROVAL)
+  rejectionReason  String?        @map("rejection_reason")
   /// Price taken from the influencer's wallet for this campaign (0 after a refund).
-  feePaise        BigInt         @default(0) @map("fee_paise")
+  feePaise         BigInt         @default(0) @map("fee_paise")
   /// Count-based campaign: task chosen (e.g. INSTAGRAM_LIKE) and how many people. Null = price per link.
-  targetTask      String?        @map("target_task") @db.VarChar(30)
-  targetCount     Int?           @map("target_count")
-  startDate       DateTime       @map("start_date")
-  endDate         DateTime       @map("end_date")
-  approvedAt      DateTime?      @map("approved_at")
-  approvedById    String?        @map("approved_by_id") @db.Uuid
-  createdAt       DateTime       @default(now()) @map("created_at")
-  updatedAt       DateTime       @updatedAt @map("updated_at")
+  targetTask       String?        @map("target_task") @db.VarChar(30)
+  targetCount      Int?           @map("target_count")
+  /// Part of feePaise that is the platform fee. Only the influencer and admins see it.
+  platformFeePaise BigInt         @default(0) @map("platform_fee_paise")
+  startDate        DateTime       @map("start_date")
+  endDate          DateTime       @map("end_date")
+  approvedAt       DateTime?      @map("approved_at")
+  approvedById     String?        @map("approved_by_id") @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
 
-  influencer          Influencer           @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  influencer          Influencer            @relation(fields: [influencerId], references: [id], onDelete: Restrict)
   budget              CampaignBudget?
+  slots               CampaignSlots?
+  reservations        CampaignReservation[]
   activities          CampaignActivity[]
   links               CampaignLink[]
   clickEvents         ClickEvent[]
@@ -314,6 +319,60 @@ model Campaign {
   @@index([status, startDate, endDate])
   @@index([influencerId])
   @@map("campaigns")
+}
+
+/// WAITING → RESERVED → COMPLETED. RESERVED can end as EXPIRED (15 minutes), FAILED (proof rejected) or CANCELLED.
+enum ReservationStatus {
+  WAITING
+  RESERVED
+  COMPLETED
+  EXPIRED
+  FAILED
+  CANCELLED
+}
+
+/// Slot counters of a count-based campaign. This row is locked for every slot change.
+/// availableSlots = totalSlots - completedSlots - reservedSlots (checked in the database too).
+model CampaignSlots {
+  campaignId     String   @id @map("campaign_id") @db.Uuid
+  totalSlots     Int      @map("total_slots")
+  completedSlots Int      @default(0) @map("completed_slots")
+  reservedSlots  Int      @default(0) @map("reserved_slots")
+  /// People per batch (the admin's "likes per link" when the campaign was created).
+  batchSize      Int      @map("batch_size")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@map("campaign_slots")
+}
+
+/// One user's turn in a campaign. Partial unique indexes (see migration 0007): one open turn per
+/// user, and one holder per slot number.
+model CampaignReservation {
+  id           String            @id @default(uuid()) @db.Uuid
+  /// Queue order (first come, first served).
+  seq          BigInt            @default(autoincrement())
+  campaignId   String            @map("campaign_id") @db.Uuid
+  userId       String            @map("user_id") @db.Uuid
+  status       ReservationStatus
+  slotNo       Int?              @map("slot_no")
+  reservedAt   DateTime?         @map("reserved_at")
+  /// Null once proof is sent: the timer stops while the admin checks it.
+  expiresAt    DateTime?         @map("expires_at")
+  endedAt      DateTime?         @map("ended_at")
+  submissionId String?           @unique @map("submission_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  campaign   Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submission ActivitySubmission? @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, status, seq])
+  @@index([status, expiresAt])
+  @@index([userId])
+  @@map("campaign_reservations")
 }
 
 model CampaignBudget {
@@ -432,12 +491,13 @@ model ActivitySubmission {
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  campaign         Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  activity         CampaignActivity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
-  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign         Campaign             @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  activity         CampaignActivity     @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   evidenceFiles    EvidenceFile[]
   verificationLogs VerificationLog[]
   conversion       Conversion?
+  reservation      CampaignReservation?
 
   @@index([status, createdAt])
   @@index([campaignId, status])

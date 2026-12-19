@@ -41,13 +41,29 @@ export async function feeFor(platform: CampaignPlatform): Promise<bigint> {
   return BigInt((await getFees())[platform] ?? 0);
 }
 
-/** Takes the price from the wallet. Call inside withTx, after the campaign row exists. */
+/** Platform fee on top of the campaign price (admin setting). A free link has no fee. */
+export function platformFeeOn(price: bigint, f: { type: 'FIXED' | 'PERCENT'; value: number }): bigint {
+  if (price <= 0n) return 0n;
+  return f.type === 'PERCENT' ? (price * BigInt(f.value) + 50n) / 100n : BigInt(f.value);
+}
+
+/** Takes the price + platform fee from the wallet and returns the total. Call inside withTx, after the campaign row exists. */
 export async function chargeCampaignFee(
   tx: Tx,
-  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform; amount?: bigint; what?: string },
+  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform; amount?: bigint; what?: string; expectedTotalPaise?: number | null },
 ): Promise<bigint> {
   // Count-based campaigns pass their own amount (count × price per person).
-  const fee = input.amount ?? (await feeFor(input.platform));
+  const price = input.amount ?? (await feeFor(input.platform));
+  const platformFee = platformFeeOn(price, await getConfig('campaign.platformFee'));
+  const fee = price + platformFee;
+  // New campaigns say what total was on the screen, so nobody pays an amount they did not see.
+  // Apps from before the platform fee do not send it. Null = a re-send, which has no price screen.
+  if (input.expectedTotalPaise === undefined && platformFee > 0n) {
+    throw ApiError.conflict(`The price is ${formatINR(fee)} with the platform fee. Please update the app to continue.`, { reason: 'UPDATE_APP' });
+  }
+  if (typeof input.expectedTotalPaise === 'number' && BigInt(input.expectedTotalPaise) !== fee) {
+    throw ApiError.conflict(`The price changed to ${formatINR(fee)}. Please check it and send again.`, { reason: 'PRICE_CHANGED', feePaise: Number(fee) });
+  }
   if (fee <= 0n) return 0n;
   const wallet = await lockWallet(tx, input.userId);
   if (wallet.availablePaise < fee) {
@@ -65,13 +81,13 @@ export async function chargeCampaignFee(
     { kind: 'CAMPAIGN_FEE', amount: fee },
     {
       key: ledgerKeys.campaignFee(input.campaignId, crypto.randomUUID()),
-      description: `Campaign "${input.title}" (${input.what ? `${input.what}, ` : ''}${platformName(input.platform)} link)`,
+      description: `Campaign "${input.title}" (${input.what ? `${input.what}, ` : ''}${platformName(input.platform)} link${platformFee > 0n ? `, with ${formatINR(platformFee)} platform fee` : ''})`,
       referenceType: 'CAMPAIGN',
       referenceId: input.campaignId,
       createdById: input.userId,
     },
   );
-  await tx.campaign.update({ where: { id: input.campaignId }, data: { feePaise: fee } });
+  await tx.campaign.update({ where: { id: input.campaignId }, data: { feePaise: fee, platformFeePaise: platformFee } });
   return fee;
 }
 
@@ -105,6 +121,6 @@ export async function refundCampaignFee(tx: Tx, campaignId: string, actorId: str
       createdById: actorId,
     },
   );
-  await tx.campaign.update({ where: { id: campaignId }, data: { feePaise: 0n } });
+  await tx.campaign.update({ where: { id: campaignId }, data: { feePaise: 0n, platformFeePaise: 0n } });
   return { userId: c.influencer.userId, amountPaise: c.feePaise, title: c.title };
 }

@@ -3,6 +3,7 @@ import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
 import { getRedis } from '../lib/redis';
 import { syncCampaignStatuses } from '../modules/campaigns/status';
+import { EXPIRY_INTERVAL_MS, processReservations } from './reservationExpiry';
 
 const timers: NodeJS.Timeout[] = [];
 
@@ -56,6 +57,7 @@ export function startScheduler(): void {
     return;
   }
   every('campaign-status', env.SCHEDULER_INTERVAL_MS, () => syncCampaignStatuses(true));
+  every('reservation-expiry', EXPIRY_INTERVAL_MS, () => processReservations());
   every('auth-cleanup', 6 * 3600_000, cleanupAuthArtifacts);
   logger.info({ intervalMs: env.SCHEDULER_INTERVAL_MS }, 'scheduler started');
 }

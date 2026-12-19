@@ -7,6 +7,7 @@ import { validate } from '../../middleware/validate';
 import { asyncHandler } from '../../utils/asyncHandler';
 import * as c from './controller';
 import {
+  batchesQuery,
   campaignSubmissionsQuery,
   createCampaignBody,
   idParam,
@@ -32,6 +33,11 @@ campaignsRouter.post('/:id/pause', requireRole('INFLUENCER'), validate({ params:
 campaignsRouter.post('/:id/resume', requireRole('INFLUENCER'), validate({ params: idParam }), asyncHandler(c.resume));
 campaignsRouter.post('/:id/cancel', requireRole('INFLUENCER'), validate({ params: idParam }), asyncHandler(c.cancel));
 campaignsRouter.get('/:id/stats', requireRole('INFLUENCER', 'ADMIN'), validate({ params: idParam, query: statsQuery }), asyncHandler(c.stats));
+// Count-based campaigns: take a slot for 15 minutes, or wait in line.
+campaignsRouter.get('/:id/reservation', requireRole('USER'), validate({ params: idParam }), asyncHandler(c.reservation));
+campaignsRouter.post('/:id/reservation', requireRole('USER'), validate({ params: idParam }), asyncHandler(c.join));
+campaignsRouter.delete('/:id/reservation', requireRole('USER'), validate({ params: idParam }), asyncHandler(c.leave));
+campaignsRouter.get('/:id/batches', requireRole('INFLUENCER'), validate({ params: idParam, query: batchesQuery }), asyncHandler(c.batches));
 campaignsRouter.get(
   '/:id/submissions',
   requireRole('INFLUENCER'),

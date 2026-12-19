@@ -24,7 +24,9 @@ import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, OTHER_PLATFORM, platformName, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
+import { batches } from '../slots/queue';
 import type {
+  BatchesQuery,
   CampaignSubmissionsQuery,
   CreateCampaignBody,
   ListCampaignsQuery,
@@ -66,13 +68,17 @@ export async function listPublic(query: ListCampaignsQuery) {
   const where = Prisma.sql`
     c.status IN ('ACTIVE'::"CampaignStatus", 'APPROVED'::"CampaignStatus")
     AND c.start_date <= (now() AT TIME ZONE 'UTC') AND c.end_date > (now() AT TIME ZONE 'UTC')
-    AND ((b.total_paise - b.reserved_paise - b.spent_paise) > 0
-      OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0))
+    AND (CASE
+      -- Count-based: everyone can see it (and wait) until all slots are COMPLETED.
+      WHEN s.campaign_id IS NOT NULL THEN s.completed_slots < s.total_slots
+      ELSE (b.total_paise - b.reserved_paise - b.spent_paise) > 0
+      OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0) END)
     ${search ? Prisma.sql`AND (c.title ILIKE ${search} OR c.description ILIKE ${search} OR i.display_name ILIKE ${search})` : Prisma.empty}`;
   const [ids, countRows] = await Promise.all([
     prisma.$queryRaw<{ id: string }[]>`
       SELECT c.id FROM campaigns c
       JOIN campaign_budgets b ON b.campaign_id = c.id
+      LEFT JOIN campaign_slots s ON s.campaign_id = c.id
       JOIN influencers i ON i.id = c.influencer_id
       WHERE ${where}
       ORDER BY c.created_at DESC
@@ -80,6 +86,7 @@ export async function listPublic(query: ListCampaignsQuery) {
     prisma.$queryRaw<{ count: number }[]>`
       SELECT count(*)::int AS count FROM campaigns c
       JOIN campaign_budgets b ON b.campaign_id = c.id
+      LEFT JOIN campaign_slots s ON s.campaign_id = c.id
       JOIN influencers i ON i.id = c.influencer_id
       WHERE ${where}`,
   ]);
@@ -158,7 +165,15 @@ export async function fees(user: Express.AuthUser) {
     max: tasks[t].size * tasks[t].maxPacks,
     watchMinutes: t === 'YOUTUBE_LONG' ? (tasks[t].watchMinutes ?? 15) : null,
   }));
-  return { feesPaise, enabled, custom, countTasks, availablePaise };
+  return {
+    feesPaise,
+    enabled,
+    custom,
+    countTasks,
+    availablePaise,
+    // Only influencers (and admins) see the platform fee.
+    ...(user.role === 'USER' ? {} : { platformFee: await getConfig('campaign.platformFee') }),
+  };
 }
 
 // ───────────────────────────── Mutations ─────────────────────────────
@@ -277,6 +292,8 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
             targetTask: target?.task ?? null,
             targetCount: target?.count ?? null,
             budget: { create: { totalPaise: BigInt(budgetPaise) } },
+            // One slot per person needed; users take them first come, first served.
+            slots: target && targetSetting ? { create: { totalSlots: target.count, batchSize: targetSetting.size } } : undefined,
             activities: {
               create: activities.map((a, i) => ({
                 type: a.type,
@@ -299,6 +316,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
           platform,
           amount: targetFee,
           what: target ? targetLabel(target.task, target.count) : undefined,
+          expectedTotalPaise: body.expectedTotalPaise,
         });
         return tx.campaign.findUniqueOrThrow({ where: { id }, include: campaignIncludeWithLinks });
       });
@@ -396,6 +414,7 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
           platform,
           amount,
           what: task ? targetLabel(task, count) : undefined,
+          expectedTotalPaise: null,
         });
       }
     }
@@ -523,6 +542,13 @@ export async function stats(campaignId: string, user: Express.AuthUser, query: S
     campaign = (await getOwnedCampaign(user.id, campaignId)).campaign;
   }
   return campaignStatsDetailed(campaign, query);
+}
+
+/** Batch-wise list of who holds and who completed the slots (phones masked for the influencer). */
+export async function campaignBatches(campaignId: string, user: Express.AuthUser, query: BatchesQuery) {
+  const isAdmin = user.role === 'ADMIN';
+  if (!isAdmin) await getOwnedCampaign(user.id, campaignId);
+  return batches(campaignId, query.batch, { maskPhones: !isAdmin });
 }
 
 export async function ownerSubmissions(userId: string, campaignId: string, query: CampaignSubmissionsQuery) {

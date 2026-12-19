@@ -80,6 +80,7 @@ export function userDTO(u: UserWithRelations) {
 export const campaignInclude = {
   influencer: { select: { id: true, displayName: true, socialAccounts: { orderBy: { createdAt: 'asc' } } } },
   budget: true,
+  slots: true,
   activities: { orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.CampaignInclude;
 
@@ -134,6 +135,15 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
     platform: platformOf(c.reelUrl),
     platformName: platformName(platformOf(c.reelUrl)),
     target: c.targetTask && c.targetCount ? { task: c.targetTask, count: c.targetCount } : null,
+    slots: c.slots
+      ? {
+          totalSlots: c.slots.totalSlots,
+          completedSlots: c.slots.completedSlots,
+          reservedSlots: c.slots.reservedSlots,
+          availableSlots: c.slots.totalSlots - c.slots.completedSlots - c.slots.reservedSlots,
+          batchSize: c.slots.batchSize,
+        }
+      : null,
     status: c.status,
     rejectionReason: opts.publicView ? null : c.rejectionReason,
     startDate: c.startDate,
@@ -149,7 +159,10 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
   };
   if (opts.includeLinks && c.links) dto.links = c.links.map(campaignLinkDTO);
   // Price taken from the influencer's wallet: only the owner and admins see it.
-  if (opts.includeLinks) dto.feePaise = toNum(c.feePaise);
+  if (opts.includeLinks) {
+    dto.feePaise = toNum(c.feePaise);
+    dto.platformFeePaise = toNum(c.platformFeePaise);
+  }
   if (c.links) {
     // Oldest active link = the campaign's main tracking code. Users' apps call
     // POST /links/:code/click with it so their reel opens are tracked.

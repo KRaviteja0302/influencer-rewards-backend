@@ -3,7 +3,8 @@ import { requireUser } from '../../middleware/auth';
 import { q } from '../../middleware/validate';
 import { created, ok } from '../../utils/response';
 import { auditContext } from '../audit/service';
-import type { CampaignSubmissionsQuery, CreateCampaignBody, ListCampaignsQuery, MineQuery, StatsQuery, UpdateCampaignBody } from './schema';
+import * as queue from '../slots/queue';
+import type { BatchesQuery, CampaignSubmissionsQuery, CreateCampaignBody, ListCampaignsQuery, MineQuery, StatsQuery, UpdateCampaignBody } from './schema';
 import * as service from './service';
 
 export async function list(req: Request, res: Response) {
@@ -51,6 +52,22 @@ export async function stats(req: Request, res: Response) {
 export async function submissions(req: Request, res: Response) {
   const { data, meta } = await service.ownerSubmissions(requireUser(req).id, req.params.id!, q<CampaignSubmissionsQuery>(req));
   ok(res, data, meta);
+}
+
+export async function batches(req: Request, res: Response) {
+  ok(res, await service.campaignBatches(req.params.id!, requireUser(req), q<BatchesQuery>(req)));
+}
+
+export async function reservation(req: Request, res: Response) {
+  ok(res, await queue.myReservation(requireUser(req).id, req.params.id!));
+}
+
+export async function join(req: Request, res: Response) {
+  ok(res, await queue.join(requireUser(req).id, req.params.id!));
+}
+
+export async function leave(req: Request, res: Response) {
+  ok(res, await queue.leave(requireUser(req).id, req.params.id!));
 }
 
 export async function fees(req: Request, res: Response) {

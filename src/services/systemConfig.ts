@@ -38,6 +38,9 @@ export const CONFIG_DEFAULTS = {
     rewardPaise: number;
     instructions?: string;
   }[],
+  // Platform fee added on top of the campaign price. Shown to influencers only, never to users.
+  // FIXED: value in paise per campaign. PERCENT: whole percent of the price. 0 = no fee.
+  'campaign.platformFee': { type: 'FIXED', value: 0 } as { type: 'FIXED' | 'PERCENT'; value: number },
   // On/off switch per app. Off = influencers cannot create new campaigns for that app.
   'campaign.platformsEnabled': { INSTAGRAM: true, YOUTUBE: true, FACEBOOK: true, GOOGLE_REVIEW: true, X: false } as Record<
     'INSTAGRAM' | 'YOUTUBE' | 'FACEBOOK' | 'GOOGLE_REVIEW' | 'X',
@@ -167,6 +170,10 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
       X: z.boolean().optional(),
     })
     .strict(),
+  'campaign.platformFee': z
+    .object({ type: z.enum(['FIXED', 'PERCENT']), value: z.number().int().min(0).max(10_000_000) })
+    .strict()
+    .refine((v) => v.type === 'FIXED' || v.value <= 100, { message: 'Percent must be 0 to 100', path: ['value'] }),
   'payment.receiver': z
     .object({
       // Empty = not set up yet; the app then cannot start a top-up.
@@ -205,6 +212,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
   'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), price per link, most links per campaign (maxPacks), minimum watch minutes.',
   'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
+  'campaign.platformFee': 'Platform fee added to the campaign price, shown to influencers only: FIXED (paise per campaign) or PERCENT (of the price). 0 = no fee.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',

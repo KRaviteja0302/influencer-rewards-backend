@@ -17,10 +17,10 @@ export type Tx = Prisma.TransactionClient;
 export type Db = PrismaClient | Tx;
 
 /** Interactive transaction with sane defaults for money operations. */
-export function withTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+export function withTx<T>(fn: (tx: Tx) => Promise<T>, opts: { maxWait?: number } = {}): Promise<T> {
   return prisma.$transaction(fn, {
     isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-    maxWait: 10_000,
+    maxWait: opts.maxWait ?? 10_000,
     timeout: 20_000,
   });
 }
