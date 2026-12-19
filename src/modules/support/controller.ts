@@ -9,6 +9,10 @@ export async function createTicket(req: Request, res: Response) {
   created(res, await service.createTicket(requireUser(req).id, req.body as TicketBody, auditContext(req)));
 }
 
+export async function contact(_req: Request, res: Response) {
+  ok(res, await service.contact());
+}
+
 export async function faq(_req: Request, res: Response) {
   res.setHeader('Cache-Control', 'public, max-age=300');
   ok(res, await service.faq());

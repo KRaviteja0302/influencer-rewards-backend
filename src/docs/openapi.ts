@@ -254,6 +254,8 @@ const E: Endpoint[] = [
   { method: 'post', path: '/notifications/read-all', tag: 'Notifications', summary: 'Mark all read', access: 'auth', response: empty },
   // Support
   { method: 'post', path: '/support/tickets', tag: 'Support', summary: 'Create support ticket', access: 'auth', body: sup.ticketBody, response: obj({ id: uuid }), status: 201 },
+  { method: 'get', path: '/support/contact', tag: 'Support', summary: 'Business and support contact details', access: 'public', response: obj({ businessName: str, address: str, email: str, hours: str, grievanceOfficer: str }) },
+  { method: 'post', path: '/auth/delete-request', tag: 'Auth', summary: 'Ask for account deletion from the website, with a phone code', access: 'public', body: auth.webDeleteRequestBody, response: obj({ deletionRequestedAt: dt }) },
   { method: 'get', path: '/support/faq', tag: 'Support', summary: 'FAQ', access: 'public', response: arr(obj({ question: str, answer: str })) },
   // Admin
   { method: 'get', path: '/admin/dashboard', tag: 'Admin', summary: 'Admin dashboard', access: 'ADMIN', permission: 'REPORTS_VIEW', response: { type: 'object' } },

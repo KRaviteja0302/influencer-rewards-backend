@@ -280,6 +280,45 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(await statusOf(c, b!)).toBe('CANCELLED');
   });
 
+  it('account deletion: waits for open work, then removes personal data and keeps money records', async () => {
+    const { deleteUser } = await import('../src/modules/admin/service');
+    const { requestOtp, requestDeletionByOtp } = await import('../src/modules/auth/service');
+    const { hashOtp } = await import('../src/modules/auth/otp');
+    const admin = { id: crypto.randomUUID(), role: 'ADMIN', admin: { isSuperAdmin: true, permissions: [] } } as never;
+    const c = await makeCampaign(2);
+    const [a] = await makeUsers(1);
+    const { phone: aPhone } = await db.user.findUniqueOrThrow({ where: { id: a! } });
+    await db.userProfile.create({ data: { userId: a!, fullName: 'Ravi', upiId: 'ravi@okaxis' } });
+    await queue.join(a!, c.id);
+    const s = await submit(c, a!);
+    await db.activitySubmission.update({ where: { id: s.id }, data: { instagramUsername: 'ravi', note: 'hi' } });
+    await db.evidenceFile.create({ data: { submissionId: s.id, storageKey: 'evidence/none', url: 'x', mimeType: 'image/png', sizeBytes: 1, sha256: 'x' } });
+
+    // A suspended user can still ask on the website; a wrong code or an unknown number changes nothing.
+    await db.user.update({ where: { id: a! }, data: { status: 'SUSPENDED' } });
+    await expect(requestOtp(aPhone)).rejects.toThrow(/suspended/);
+    const meta = { ip: null, userAgent: null };
+    const code = async (phone: string) => {
+      await db.otpCode.create({ data: { phone, codeHash: hashOtp(phone, '123456'), expiresAt: new Date(Date.now() + 60_000) } });
+    };
+    await code(aPhone);
+    await expect(requestDeletionByOtp(aPhone, '000000', undefined, meta)).rejects.toThrow(/Incorrect/);
+    expect((await requestDeletionByOtp(aPhone, '123456', 'bye', meta)).deletionRequestedAt).toBeTruthy();
+    await code('+916999999999');
+    await expect(requestDeletionByOtp('+916999999999', '123456', undefined, meta)).rejects.toThrow(/no account/);
+    expect(await db.user.count({ where: { phone: '+916999999999' } })).toBe(0);
+
+    await expect(deleteUser(a!, 'asked', admin, actor)).rejects.toThrow(/1 screenshot/);
+    await submissions.approve(s.id, undefined, actor);
+    await deleteUser(a!, 'asked', admin, actor);
+    const u = await db.user.findUniqueOrThrow({ where: { id: a! }, include: { profile: true, wallet: { include: { transactions: true } } } });
+    expect(u).toMatchObject({ status: 'DELETED', profile: { fullName: null, upiId: null } });
+    expect(u.phone).toMatch(/^DEL/);
+    expect(u.wallet!.transactions.length).toBeGreaterThan(0);
+    expect(await db.evidenceFile.count()).toBe(0);
+    expect(await db.activitySubmission.findUniqueOrThrow({ where: { id: s.id } })).toMatchObject({ status: 'APPROVED', instagramUsername: null, note: null });
+  });
+
   it('batch-wise list: 120 people = batches of 50, 50 and 20', async () => {
     const c = await makeCampaign(120);
     const u = await makeUsers(52);

@@ -9,6 +9,7 @@ import { userDTO, userInclude } from '../../services/dto';
 import { ApiError } from '../../utils/ApiError';
 import { writeAudit, writeAuditAsync, type AuditContext } from '../audit/service';
 import { checkAccountsPerIp } from '../fraud/service';
+import { requestDeletion } from '../users/service';
 import { evaluateOtp, generateOtp, hashOtp } from './otp';
 
 export interface ClientMeta {
@@ -56,9 +57,9 @@ export async function issueTokens(user: { id: string; role: Role }, meta: Client
 
 // ───────────────────────────── OTP ─────────────────────────────
 
-export async function requestOtp(phone: string): Promise<{ expiresInSec: number; devCode?: string }> {
+export async function requestOtp(phone: string, purpose: 'LOGIN' | 'DELETE' = 'LOGIN'): Promise<{ expiresInSec: number; devCode?: string }> {
   const existing = await prisma.user.findUnique({ where: { phone }, select: { status: true } });
-  if (existing) assertActive(existing);
+  if (existing && purpose === 'LOGIN') assertActive(existing);
   const since = new Date(Date.now() - OTP_WINDOW_MS);
   const recent = await prisma.otpCode.findMany({
     where: { phone, createdAt: { gte: since } },
@@ -87,7 +88,8 @@ export async function requestOtp(phone: string): Promise<{ expiresInSec: number;
   return otpDevModeEnabled ? { expiresInSec: ttl, devCode: code } : { expiresInSec: ttl };
 }
 
-export async function verifyOtp(phone: string, code: string, role: 'USER' | 'INFLUENCER' | undefined, meta: ClientMeta) {
+/** Checks the code and uses it up. Throws when it is wrong, old or already used. */
+async function consumeOtp(phone: string, code: string): Promise<void> {
   const record = await prisma.otpCode.findFirst({ where: { phone, consumedAt: null }, orderBy: { createdAt: 'desc' } });
   const check = evaluateOtp(record, phone, code);
 
@@ -112,6 +114,18 @@ export async function verifyOtp(phone: string, code: string, role: 'USER' | 'INF
 
   const consumed = await prisma.otpCode.updateMany({ where: { id: record!.id, consumedAt: null }, data: { consumedAt: new Date() } });
   if (consumed.count !== 1) throw ApiError.badRequest('OTP already used. Request a new OTP.');
+}
+
+/** Account deletion asked on the website: the code proves the phone number, and no account is created. */
+export async function requestDeletionByOtp(phone: string, code: string, reason: string | undefined, meta: ClientMeta) {
+  await consumeOtp(phone, code);
+  const user = await prisma.user.findUnique({ where: { phone }, select: { id: true, role: true } });
+  if (!user) throw ApiError.notFound('There is no account with this phone number');
+  return requestDeletion(user.id, reason, { actorId: user.id, actorRole: user.role, ip: meta.ip, userAgent: meta.userAgent });
+}
+
+export async function verifyOtp(phone: string, code: string, role: 'USER' | 'INFLUENCER' | undefined, meta: ClientMeta) {
+  await consumeOtp(phone, code);
 
   let user = await prisma.user.findUnique({ where: { phone }, include: userInclude });
   let isNewUser = false;

@@ -199,7 +199,15 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
   'fraud.withdrawalAfterApprovals.minApprovals': positiveInt,
   'fraud.withdrawalAfterApprovals.windowHours': positiveInt.max(720),
   'support.faq': z.array(z.object({ question: z.string().min(3).max(300), answer: z.string().min(1).max(4000) })).max(100),
-  'support.contact': z.record(z.string(), z.string()),
+  'support.contact': z
+    .object({
+      email: z.union([z.literal(''), z.string().trim().email('Enter a valid email').max(255)]),
+      hours: z.string().trim().max(120).default(''),
+      businessName: z.string().trim().max(120).optional(),
+      address: z.string().trim().max(300).optional(),
+      grievanceOfficer: z.string().trim().max(120).optional(),
+    })
+    .strict(),
 };
 
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
@@ -226,7 +234,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'fraud.withdrawalAfterApprovals.minApprovals': 'Raise RAPID_WITHDRAWAL flag when a withdrawal follows at least this many approvals in the window.',
   'fraud.withdrawalAfterApprovals.windowHours': 'Window (hours) for rapid-withdrawal detection.',
   'support.faq': 'FAQ entries shown in apps: [{ question, answer }].',
-  'support.contact': 'Support contact details shown in apps.',
+  'support.contact': 'Business name, address, support email, hours and grievance officer, shown in the app and on the Terms and Privacy pages.',
 };
 
 const CACHE_TTL_MS = 30_000;

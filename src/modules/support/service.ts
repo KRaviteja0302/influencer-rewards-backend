@@ -21,6 +21,19 @@ export async function createTicket(userId: string, body: TicketBody, actor: Audi
   return { id: entry.id };
 }
 
+/** Public contact details for the app and the legal pages. The sample address is never shown. */
+export async function contact() {
+  const c = (await getConfig('support.contact')) as Record<string, string | undefined>;
+  const email = c.email ?? '';
+  return {
+    businessName: c.businessName ?? '',
+    address: c.address ?? '',
+    email: /@example\.com$/i.test(email) ? '' : email,
+    hours: c.hours ?? '',
+    grievanceOfficer: c.grievanceOfficer ?? '',
+  };
+}
+
 export async function faq() {
   const entries = await getConfig('support.faq');
   return Array.isArray(entries) ? entries.map((e) => ({ question: e.question, answer: e.answer })) : [];

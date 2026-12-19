@@ -20,7 +20,8 @@ export const passwordSchema = z
   .regex(/[A-Za-z]/, 'Password must contain a letter')
   .regex(/\d/, 'Password must contain a digit');
 
-export const otpRequestBody = z.object({ phone: phoneSchema }).strict();
+/** purpose DELETE: a suspended user may still get a code to ask for account deletion. */
+export const otpRequestBody = z.object({ phone: phoneSchema, purpose: z.enum(['LOGIN', 'DELETE']).optional() }).strict();
 export type OtpRequestBody = z.infer<typeof otpRequestBody>;
 
 export const otpVerifyBody = z
@@ -31,6 +32,15 @@ export const otpVerifyBody = z
   })
   .strict();
 export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;
+
+export const webDeleteRequestBody = z
+  .object({
+    phone: phoneSchema,
+    code: z.string().trim().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type WebDeleteRequestBody = z.infer<typeof webDeleteRequestBody>;
 
 export const loginBody = z
   .object({

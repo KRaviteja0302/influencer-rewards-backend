@@ -143,6 +143,12 @@ class DatabaseStorage implements StorageAdapter {
 /** Keys look like evidence/2026/12/<uuid>.jpg; anything else is never looked up. */
 export const STORED_KEY_RE = /^[a-z]{2,30}\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
 
+/** The storage key inside a saved file link, e.g. …/uploads/avatars/2026/12/<uuid>.jpg. Null = not our file. */
+export function storedKeyOf(url: string | null | undefined): string | null {
+  const key = url?.split('/').slice(-4).join('/');
+  return key && STORED_KEY_RE.test(key) ? key : null;
+}
+
 let adapter: StorageAdapter | null = null;
 
 export function getStorage(): StorageAdapter {

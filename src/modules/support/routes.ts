@@ -9,3 +9,4 @@ import { ticketBody } from './schema';
 export const supportRouter = Router();
 supportRouter.post('/tickets', authenticate, uploadLimiter, validate({ body: ticketBody }), asyncHandler(c.createTicket));
 supportRouter.get('/faq', asyncHandler(c.faq));
+supportRouter.get('/contact', asyncHandler(c.contact));

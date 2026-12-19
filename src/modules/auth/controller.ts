@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { requireUser } from '../../middleware/auth';
 import { ok } from '../../utils/response';
 import { auditContext } from '../audit/service';
-import type { LoginBody, OtpRequestBody, OtpVerifyBody, PasswordBody, RefreshBody } from './schema';
+import type { LoginBody, OtpRequestBody, OtpVerifyBody, PasswordBody, RefreshBody, WebDeleteRequestBody } from './schema';
 import * as service from './service';
 
 function meta(req: Request): service.ClientMeta {
@@ -10,8 +10,13 @@ function meta(req: Request): service.ClientMeta {
 }
 
 export async function otpRequest(req: Request, res: Response) {
-  const { phone } = req.body as OtpRequestBody;
-  ok(res, await service.requestOtp(phone));
+  const { phone, purpose } = req.body as OtpRequestBody;
+  ok(res, await service.requestOtp(phone, purpose));
+}
+
+export async function deleteRequest(req: Request, res: Response) {
+  const { phone, code, reason } = req.body as WebDeleteRequestBody;
+  ok(res, await service.requestDeletionByOtp(phone, code, reason, meta(req)));
 }
 
 export async function otpVerify(req: Request, res: Response) {

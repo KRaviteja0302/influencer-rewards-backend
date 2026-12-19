@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { isUniqueViolation, prisma } from '../../lib/prisma';
+import { deleteQuietly, storedKeyOf } from '../../lib/storage';
 import { CONFIG_DESCRIPTIONS, invalidateConfigCache, listConfigs, validateConfigValue } from '../../services/systemConfig';
 import { userDTO, userInclude, walletDTO } from '../../services/dto';
 import { ApiError } from '../../utils/ApiError';
@@ -119,10 +120,34 @@ export async function setUserStatus(id: string, status: 'ACTIVE' | 'SUSPENDED', 
   return userDTO(u);
 }
 
-/** Anonymises PII (privacy deletion). Financial records are retained for compliance. */
+/** Work that must be finished first, so nobody loses money or leaves a live campaign without an owner. */
+async function assertNothingOpen(userId: string) {
+  const [screenshots, withdrawals, topups, campaigns] = await Promise.all([
+    prisma.activitySubmission.count({ where: { userId, status: 'PENDING' } }),
+    prisma.withdrawal.count({ where: { userId, status: { in: ['REQUESTED', 'APPROVED', 'PROCESSING'] } } }),
+    prisma.walletTopup.count({ where: { userId, status: 'PENDING' } }),
+    prisma.campaign.count({ where: { influencer: { userId }, status: { in: ['PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED'] } } }),
+  ]);
+  const open = [
+    screenshots && `${screenshots} screenshot(s) to check`,
+    withdrawals && `${withdrawals} withdrawal(s) to pay or reject`,
+    topups && `${topups} add-money request(s) to check`,
+    campaigns && `${campaigns} campaign(s) to complete or cancel`,
+  ].filter(Boolean);
+  if (open.length) throw ApiError.conflict(`Finish these first: ${open.join(', ')}`);
+}
+
+/**
+ * Privacy deletion: removes personal details, screenshots, photo and notifications.
+ * Money records (wallet, withdrawals, add-money) and audit logs are kept for tax, accounts and fraud checks.
+ * Keep the Privacy Policy and /delete-account pages in step with this function.
+ */
 export async function deleteUser(id: string, reason: string, actor: Express.AuthUser, ctx: AuditContext) {
   const target = await assertCanManage(id, actor);
   if (target.status === 'DELETED') throw ApiError.conflict('User already deleted');
+  await assertNothingOpen(id);
+  const profile = await prisma.userProfile.findUnique({ where: { userId: id }, select: { avatarUrl: true } });
+  const evidence = await prisma.evidenceFile.findMany({ where: { submission: { userId: id } }, select: { storageKey: true } });
   const anonPhone = `DEL${crypto.randomBytes(6).toString('hex').toUpperCase()}`; // 15 chars, unique
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
@@ -145,12 +170,17 @@ export async function deleteUser(id: string, reason: string, actor: Express.Auth
       await tx.influencerSocialAccount.deleteMany({ where: { influencerId: inf.id } });
       await tx.influencer.update({ where: { id: inf.id }, data: { displayName: 'Deleted influencer', bio: null, category: null } });
     }
+    await tx.evidenceFile.deleteMany({ where: { submission: { userId: id } } });
+    await tx.activitySubmission.updateMany({ where: { userId: id }, data: { instagramUsername: null, note: null } });
+    await tx.notification.deleteMany({ where: { userId: id } });
     await tx.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     await tx.otpCode.deleteMany({ where: { phone: target.phone } });
     await tx.clickEvent.updateMany({ where: { userId: id }, data: { ip: null, userAgent: null } });
     await tx.adminUser.deleteMany({ where: { userId: id } });
     await writeAudit(ctx, { action: 'USER_DELETED', entityType: 'USER', entityId: id, before: { status: target.status, role: target.role }, after: { status: 'DELETED', reason } }, tx);
   });
+  const avatarKey = storedKeyOf(profile?.avatarUrl);
+  await deleteQuietly([...evidence.map((e) => e.storageKey), ...(avatarKey ? [avatarKey] : [])]);
   return {};
 }
 
