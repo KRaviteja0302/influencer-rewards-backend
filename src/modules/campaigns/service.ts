@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Prisma, type CampaignStatus } from '@prisma/client';
-import { formatINR } from '../../lib/money';
+import { formatINR, remainingBudget } from '../../lib/money';
 import { isUniqueViolation, prisma, withTx } from '../../lib/prisma';
 import { storeImage } from '../../lib/storage';
 import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
@@ -11,6 +11,7 @@ import {
   maskedUserSummary,
   submissionDTO,
   submissionInclude,
+  type CampaignWithRelations,
 } from '../../services/dto';
 import { ApiError } from '../../utils/ApiError';
 import { pageMeta, skipTake } from '../../utils/pagination';
@@ -61,6 +62,7 @@ export async function getOwnedCampaign(userId: string, campaignId: string) {
 
 /**
  * Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free).
+ * Left out: campaigns where all of this user's work is accepted (they stay in the user's activities).
  * Fair order, so every influencer gets their people:
  *  1. campaigns this user already did go last;
  *  2. campaigns with a free slot (or where this user holds one) come before those that are taken right now;
@@ -79,6 +81,11 @@ export async function listPublic(query: ListCampaignsQuery, userId: string) {
       WHEN s.campaign_id IS NOT NULL THEN s.completed_slots < s.total_slots
       ELSE (b.total_paise - b.reserved_paise - b.spent_paise) > 0
       OR NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.reward_paise > 0) END)
+    AND (NOT EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.is_active)
+      OR EXISTS (
+        SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.is_active AND a.max_per_user > (
+          SELECT count(*) FROM activity_submissions x
+          WHERE x.activity_id = a.id AND x.user_id = ${userId}::uuid AND x.status = 'APPROVED')))
     ${search ? Prisma.sql`AND (c.title ILIKE ${search} OR c.description ILIKE ${search} OR i.display_name ILIKE ${search})` : Prisma.empty}`;
   const [ids, countRows] = await Promise.all([
     prisma.$queryRaw<{ id: string }[]>`
@@ -111,10 +118,59 @@ export async function listPublic(query: ListCampaignsQuery, userId: string) {
       JOIN influencers i ON i.id = c.influencer_id
       WHERE ${where}`,
   ]);
-  const rows = await prisma.campaign.findMany({ where: { id: { in: ids.map((r) => r.id) } }, include: campaignIncludeWithLinks });
+  const campaignIds = ids.map((r) => r.id);
+  const [rows, progress, joined] = await Promise.all([
+    prisma.campaign.findMany({ where: { id: { in: campaignIds } }, include: campaignIncludeWithLinks }),
+    myProgress(campaignIds, userId),
+    joinedCounts(campaignIds),
+  ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const data = ids.map((r) => byId.get(r.id)).filter((c): c is NonNullable<typeof c> => Boolean(c)).map((c) => campaignDTO(c, { publicView: true }));
+  const data = ids
+    .map((r) => byId.get(r.id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c))
+    .map((c): Record<string, unknown> => ({
+      ...campaignDTO(c, { publicView: true }),
+      myProgress: progress.get(c.id) ?? [],
+      people: peopleOf(c, joined.get(c.id) ?? 0),
+    }));
   return { data, meta: pageMeta(query, Number(countRows[0]?.count ?? 0)) };
+}
+
+/** This user's proofs per campaign: how many of each activity in each status. */
+async function myProgress(campaignIds: string[], userId: string) {
+  const rows = await prisma.activitySubmission.groupBy({
+    by: ['campaignId', 'activityId', 'status'],
+    where: { campaignId: { in: campaignIds }, userId },
+    _count: { _all: true },
+  });
+  const map = new Map<string, { activityId: string; submissionStatus: string; count: number }[]>();
+  for (const r of rows) {
+    const list = map.get(r.campaignId) ?? [];
+    list.push({ activityId: r.activityId, submissionStatus: r.status, count: r._count._all });
+    map.set(r.campaignId, list);
+  }
+  return map;
+}
+
+/** Different users with a proof that is accepted or being checked. */
+async function joinedCounts(campaignIds: string[]) {
+  if (campaignIds.length === 0) return new Map<string, number>();
+  const rows = await prisma.$queryRaw<{ id: string; n: number }[]>`
+    SELECT campaign_id AS id, count(DISTINCT user_id)::int AS n FROM activity_submissions
+    WHERE campaign_id IN (${Prisma.join(campaignIds.map((id) => Prisma.sql`${id}::uuid`))}) AND status IN ('PENDING', 'APPROVED')
+    GROUP BY campaign_id`;
+  return new Map(rows.map((r) => [r.id, r.n]));
+}
+
+/** How many users joined and how many more can. `left` is null when there is no limit (no reward). */
+function peopleOf(c: CampaignWithRelations, submitted: number) {
+  if (c.slots) {
+    const joined = c.slots.completedSlots + c.slots.reservedSlots;
+    return { joined, left: c.slots.totalSlots - joined };
+  }
+  const perUser = c.activities.filter((a) => a.isActive).reduce((sum, a) => sum + a.rewardPaise * BigInt(a.maxPerUser), 0n);
+  if (perUser <= 0n || !c.budget) return { joined: submitted, left: null };
+  return { joined: submitted, left: Number(remainingBudget(c.budget) / perUser) };
 }
 
 export async function getById(id: string, user: Express.AuthUser) {
@@ -132,12 +188,7 @@ export async function getById(id: string, user: Express.AuthUser) {
 
   const dto = campaignDTO(campaign, { includeLinks: isAdmin || isOwner, publicView: !isAdmin && !isOwner });
   if (!isAdmin && !isOwner) {
-    const progress = await prisma.activitySubmission.groupBy({
-      by: ['activityId', 'status'],
-      where: { campaignId: id, userId: user.id },
-      _count: { _all: true },
-    });
-    dto.myProgress = progress.map((p) => ({ activityId: p.activityId, submissionStatus: p.status, count: p._count._all }));
+    dto.myProgress = (await myProgress([id], user.id)).get(id) ?? [];
   }
   return dto;
 }

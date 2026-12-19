@@ -140,6 +140,7 @@ const schemas: Record<string, JsonSchema> = {
     platformFeePaise: { type: 'integer', description: 'owner / admin only: platform fee inside feePaise' },
     refundedPaise: { type: 'integer', description: 'owner / admin only: given back for likes (or people) that did not come' },
     myProgress: arr(obj({ activityId: uuid, submissionStatus: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] }, count: int })),
+    people: { type: 'object', properties: { joined: int, left: { type: 'integer', nullable: true } }, description: 'List for users only: how many users joined and how many more can (null = no limit)' },
   }),
   EvidenceFile: obj({ id: uuid, url: str, mimeType: str, sizeBytes: int }),
   Submission: obj({
@@ -204,7 +205,7 @@ const E: Endpoint[] = [
   { method: 'put', path: '/influencers/me/social', tag: 'Influencers', summary: 'Replace Instagram account (re-submits verification)', access: 'INFLUENCER', body: inf.socialBody, response: ref('Influencer') },
   { method: 'get', path: '/influencers/me/dashboard', tag: 'Influencers', summary: 'Influencer dashboard', access: 'INFLUENCER', response: obj({ totals: ref('CampaignStats'), campaignsByStatus: { type: 'object', additionalProperties: int }, recentCampaigns: arr(ref('Campaign')), clicksLast30Days: arr(obj({ date: str, total: int, unique: int })) }) },
   // Campaigns
-  { method: 'get', path: '/campaigns', tag: 'Campaigns', summary: 'Browse live campaigns. Order: not done by me, free slot, furthest from its target, oldest', access: 'auth', query: camp.listCampaignsQuery, response: arr(ref('Campaign')), paginated: true },
+  { method: 'get', path: '/campaigns', tag: 'Campaigns', summary: 'Browse live campaigns. Campaigns where all my work is accepted are left out. Order: not done by me, free slot, furthest from its target, oldest', access: 'auth', query: camp.listCampaignsQuery, response: arr(ref('Campaign')), paginated: true },
   { method: 'get', path: '/campaigns/fees', tag: 'Campaigns', summary: 'Price per link for each app (taken from the influencer wallet on create) + my spendable balance', access: 'auth', response: obj({ feesPaise: obj({ INSTAGRAM: int, YOUTUBE: int, FACEBOOK: int, GOOGLE_REVIEW: int, X: int }), enabled: obj({ INSTAGRAM: bool, YOUTUBE: bool, FACEBOOK: bool, GOOGLE_REVIEW: bool, X: bool }), custom: arr(obj({ key: str, name: str, domains: arr(str) })), countTasks: arr(obj({ task: str, platform: str, name: str, unit: str, options: arr(obj({ count: int, pricePaise: int })), pricePaise: int, min: int, max: int, watchMinutes: { type: 'integer', nullable: true } })), availablePaise: { type: 'integer', nullable: true }, platformFee: { ...obj({ type: { type: 'string', enum: ['FIXED', 'PERCENT'] }, value: int }), description: 'Influencers and admins only' } }) },
   { method: 'get', path: '/campaigns/mine', tag: 'Campaigns', summary: 'My campaigns with stats', access: 'INFLUENCER', query: camp.mineQuery, response: arr(ref('Campaign')), paginated: true },
   { method: 'post', path: '/campaigns', tag: 'Campaigns', summary: 'Create campaign (VERIFIED influencers). Takes the link price from the wallet (409 INSUFFICIENT_FUNDS if too low)', access: 'INFLUENCER', body: camp.createCampaignBody, response: ref('Campaign'), status: 201 },

@@ -266,6 +266,35 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(p2.data.map((x) => x.id)).toEqual([full2.id, full.id]);
   });
 
+  it('campaign list: my status and people count; rejected can be tried again, accepted is hidden', async () => {
+    const { listPublic } = await import('../src/modules/campaigns/service');
+    const list = async (userId: string) => {
+      const r = await listPublic({ page: 1, limit: 20, order: 'desc' } as never, userId);
+      expect(r.meta.total).toBe(r.data.length);
+      return r.data as { id: string; myProgress: { submissionStatus: string; count: number }[]; people: object }[];
+    };
+    const c = await makeCampaign(4);
+    const [me, other] = await makeUsers(2);
+    await queue.join(me!, c.id);
+    const first = await submit(c, me!);
+    expect((await list(me!))[0]).toMatchObject({ myProgress: [{ submissionStatus: 'PENDING', count: 1 }], people: { joined: 1, left: 3 } });
+    expect((await list(other!))[0]).toMatchObject({ myProgress: [], people: { joined: 1, left: 3 } });
+
+    await submissions.reject(first.id, 'Not clear', actor);
+    expect((await list(me!))[0]).toMatchObject({ myProgress: [{ submissionStatus: 'REJECTED', count: 1 }], people: { joined: 0, left: 4 } });
+
+    await queue.join(me!, c.id);
+    const again = await submit(c, me!);
+    await submissions.approve(again.id, undefined, actor);
+    expect(await list(me!)).toEqual([]);
+    expect((await list(other!)).map((x) => x.id)).toEqual([c.id]);
+
+    // A link without a count: places come from the money that is left.
+    await db.campaignReservation.deleteMany({ where: { campaignId: c.id } });
+    await db.campaignSlots.delete({ where: { campaignId: c.id } });
+    expect((await list(other!))[0]).toMatchObject({ people: { joined: 1, left: 3 } });
+  });
+
   it('paused keeps the queue, cancelled empties it', async () => {
     const c = await makeCampaign(1);
     const [a, b] = await makeUsers(2);

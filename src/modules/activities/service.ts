@@ -331,7 +331,8 @@ export async function reject(id: string, reason: string, actor: AuditContext) {
     type: result.rewardPaise > 0n ? 'REWARD' : 'CAMPAIGN',
     title: 'Submission rejected',
     body: `Your submission for "${result.activity.title}" was rejected: ${reason}`,
-    data: { submissionId: id },
+    // With the campaign id, a tap on the message opens the campaign to send proof again.
+    data: { submissionId: id, campaignId: result.campaignId },
   });
   return adminView(id);
 }
