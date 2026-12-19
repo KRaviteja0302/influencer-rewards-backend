@@ -53,7 +53,13 @@ export async function createSubmission(
   if (!campaign) throw ApiError.notFound('Campaign not found');
   const status = await syncOne(campaign);
   const now = Date.now();
-  if (status !== 'ACTIVE' || campaign.startDate.getTime() > now || campaign.endDate.getTime() <= now) {
+  // Paused: only a user who already holds a slot, and is in time, can still finish.
+  const finishing =
+    status === 'PAUSED' &&
+    (await prisma.campaignReservation.count({
+      where: { campaignId: campaign.id, userId, status: 'RESERVED', submissionId: null, expiresAt: { gt: receivedAt } },
+    })) > 0;
+  if ((status !== 'ACTIVE' && !finishing) || campaign.startDate.getTime() > now || campaign.endDate.getTime() <= now) {
     throw ApiError.conflict('This campaign is not accepting submissions right now');
   }
   if (campaign.influencer.userId === userId) throw ApiError.forbidden('You cannot participate in your own campaign');

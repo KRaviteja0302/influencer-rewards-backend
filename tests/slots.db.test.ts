@@ -25,7 +25,15 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     ({ processReservations } = await import('../src/jobs/reservationExpiry'));
   });
   beforeEach(async () => {
-    await db.$executeRawUnsafe('TRUNCATE users, campaigns, system_configs CASCADE');
+    // Notifications of the previous test may still be saving and can deadlock with TRUNCATE: try again.
+    for (let i = 0; ; i++) {
+      try {
+        await db.$executeRawUnsafe('TRUNCATE users, campaigns, system_configs CASCADE');
+        return;
+      } catch (err) {
+        if (i >= 5 || !String(err).includes('40P01')) throw err;
+      }
+    }
   });
   afterAll(async () => {
     await db.$disconnect();
@@ -217,6 +225,45 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(await db.activitySubmission.count({ where: { campaignId: c.id } })).toBe(0);
     await processReservations();
     expect(await statusOf(c, b!)).toBe('RESERVED');
+  });
+
+  it('paused: a user who already started can finish, nobody new can start', async () => {
+    const c = await makeCampaign(3);
+    const [a, b, late] = await makeUsers(3);
+    await queue.join(a!, c.id);
+    await queue.join(late!, c.id);
+    await db.campaign.update({ where: { id: c.id }, data: { status: 'PAUSED' } });
+    await timeUp(c, late!);
+    await expect(queue.join(b!, c.id)).rejects.toThrow(/not open/);
+    await expect(submit(c, b!)).rejects.toThrow(/not accepting/);
+    await expect(submit(c, late!)).rejects.toThrow(/not accepting/);
+    await submit(c, a!);
+    expect((await queue.myReservation(a!, c.id)).inReview).toBe(true);
+    await check(c);
+  });
+
+  it('campaign list is fair: furthest from target first, taken lower, already done last', async () => {
+    const { listPublic } = await import('../src/modules/campaigns/service');
+    const order = async (userId: string) => (await listPublic({ page: 1, limit: 20, order: 'desc' } as never, userId)).data.map((x) => x.id);
+    const half = await makeCampaign(4);
+    const done = await makeCampaign(10);
+    const full2 = await makeCampaign(1);
+    const full = await makeCampaign(1);
+    const empty = await makeCampaign(4);
+    const [me, u1, u2, fresh] = await makeUsers(4);
+    await queue.join(u1!, half.id);
+    await queue.join(u2!, half.id);
+    await queue.join(u1!, full.id);
+    await queue.join(u2!, full2.id);
+    await queue.join(me!, done.id);
+    await submit(done, me!);
+    expect(await order(me!)).toEqual([empty.id, half.id, full2.id, full.id, done.id]);
+    // Someone who did nothing yet sees the 10% one before the 50% one.
+    expect(await order(fresh!)).toEqual([empty.id, done.id, half.id, full2.id, full.id]);
+    // u1 holds the only slot of "full", so for u1 it is not "taken": it comes before full2.
+    expect(await order(u1!)).toEqual([empty.id, done.id, half.id, full.id, full2.id]);
+    const p2 = await listPublic({ page: 2, limit: 2, order: 'desc' } as never, me!);
+    expect(p2.data.map((x) => x.id)).toEqual([full2.id, full.id]);
   });
 
   it('paused keeps the queue, cancelled empties it', async () => {

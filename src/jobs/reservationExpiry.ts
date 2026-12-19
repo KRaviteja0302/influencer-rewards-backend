@@ -23,7 +23,7 @@ export async function processReservations(now = new Date()): Promise<{ campaigns
   let campaigns = 0;
   for (const c of due) {
     try {
-      const notices = await withSlotTx(async (tx) => {
+      const notices = await withSlotTx(c.id, async (tx) => {
         const locked = await lockSlots(tx, c.id);
         return locked ? (await settle(tx, c.id, locked, { now })).notices : [];
       });

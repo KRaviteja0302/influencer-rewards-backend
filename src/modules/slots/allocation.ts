@@ -53,8 +53,24 @@ export function sendNotices(campaign: { id: string; title: string }, notices: Sl
   for (const n of notices) notifyUserAsync(n.userId, { type: 'CAMPAIGN', ...text[n.kind], data: { campaignId: campaign.id } });
 }
 
-/** Requests for one campaign wait behind one row lock, so with many users a connection may take longer. */
-export const withSlotTx = <T>(fn: (tx: Tx) => Promise<T>) => withTx(fn, { maxWait: 45_000 });
+/** Last slot change of each campaign on this server; the next one starts after it. */
+const lastTurn = new Map<string, Promise<unknown>>();
+
+/**
+ * Transaction that changes the slots of one campaign. Requests for the same campaign take turns here,
+ * in order, so a crowd waits in memory and does not use up every database connection waiting for the
+ * row lock. The row lock still protects against other servers.
+ */
+export function withSlotTx<T>(campaignId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const run = () => withTx(fn, { maxWait: 45_000 });
+  const turn = (lastTurn.get(campaignId) ?? Promise.resolve()).then(run, run);
+  lastTurn.set(campaignId, turn);
+  const clear = () => {
+    if (lastTurn.get(campaignId) === turn) lastTurn.delete(campaignId);
+  };
+  turn.then(clear, clear);
+  return turn;
+}
 
 interface RawCounters {
   total: number;

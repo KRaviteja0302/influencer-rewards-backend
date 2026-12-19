@@ -52,7 +52,7 @@ export async function join(userId: string, campaignId: string) {
 
   let notices: SlotNotice[] = [];
   try {
-    await withSlotTx(async (tx) => {
+    await withSlotTx(campaignId, async (tx) => {
       const locked = (await lockSlots(tx, campaignId))!;
       const now = await settle(tx, campaignId, locked);
       notices = now.notices;
@@ -72,7 +72,7 @@ export async function join(userId: string, campaignId: string) {
 /** The user gives up the slot or leaves the waiting list. Proof already sent cannot be taken back. */
 export async function leave(userId: string, campaignId: string) {
   const campaign = await loadCampaign(campaignId);
-  const notices = await withSlotTx(async (tx) => {
+  const notices = await withSlotTx(campaignId, async (tx) => {
     const locked = (await lockSlots(tx, campaignId))!;
     const r = await tx.campaignReservation.updateMany({
       where: { campaignId, userId, submissionId: null, status: { in: ['WAITING', 'RESERVED'] } },

@@ -8,7 +8,7 @@ import type { BatchesQuery, CampaignSubmissionsQuery, CreateCampaignBody, ListCa
 import * as service from './service';
 
 export async function list(req: Request, res: Response) {
-  const { data, meta } = await service.listPublic(q<ListCampaignsQuery>(req));
+  const { data, meta } = await service.listPublic(q<ListCampaignsQuery>(req), requireUser(req).id);
   ok(res, data, meta);
 }
 

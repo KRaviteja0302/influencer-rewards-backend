@@ -60,8 +60,15 @@ export async function getOwnedCampaign(userId: string, campaignId: string) {
 
 // ───────────────────────────── Listing ─────────────────────────────
 
-/** Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free). */
-export async function listPublic(query: ListCampaignsQuery) {
+/**
+ * Campaigns visible to users: ACTIVE/APPROVED, within dates, with remaining budget (or reward-free).
+ * Fair order, so every influencer gets their people:
+ *  1. campaigns this user already did go last;
+ *  2. campaigns with a free slot (or where this user holds one) come before those that are taken right now;
+ *  3. the one furthest from its target first (slots taken so far, or budget used when there are no slots);
+ *  4. then the oldest.
+ */
+export async function listPublic(query: ListCampaignsQuery, userId: string) {
   await syncCampaignStatuses();
   const { skip, take } = skipTake(query);
   const search = query.q ? `%${query.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
@@ -81,7 +88,22 @@ export async function listPublic(query: ListCampaignsQuery) {
       LEFT JOIN campaign_slots s ON s.campaign_id = c.id
       JOIN influencers i ON i.id = c.influencer_id
       WHERE ${where}
-      ORDER BY c.created_at DESC
+      ORDER BY
+        (EXISTS (SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.is_active)
+          AND NOT EXISTS (
+            SELECT 1 FROM campaign_activities a WHERE a.campaign_id = c.id AND a.is_active AND NOT EXISTS (
+              SELECT 1 FROM activity_submissions x
+              WHERE x.activity_id = a.id AND x.user_id = ${userId}::uuid AND x.status IN ('PENDING', 'APPROVED')))),
+        (s.campaign_id IS NOT NULL AND s.completed_slots + s.reserved_slots >= s.total_slots
+          AND NOT EXISTS (
+            SELECT 1 FROM campaign_reservations r
+            WHERE r.campaign_id = c.id AND r.user_id = ${userId}::uuid AND r.status = 'RESERVED')),
+        CASE
+          WHEN s.campaign_id IS NOT NULL THEN (s.completed_slots + s.reserved_slots)::numeric / s.total_slots
+          WHEN b.total_paise > 0 THEN (b.spent_paise + b.reserved_paise)::numeric / b.total_paise
+          -- No target to measure: the middle, so it neither blocks the top nor disappears.
+          ELSE 0.5 END,
+        c.created_at, c.id
       LIMIT ${take} OFFSET ${skip}`,
     prisma.$queryRaw<{ count: number }[]>`
       SELECT count(*)::int AS count FROM campaigns c
