@@ -18,8 +18,8 @@ import { campaignStatsDetailed, statsForCampaigns } from '../analytics/service';
 import { writeAudit, type AuditContext } from '../audit/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
-import { allowedCounts, COUNT_TASKS, countPricePaise, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
-import { chargeCampaignFee, getEnabled, getFees, refreshCustomPlatforms, refundCampaignFee } from './fees';
+import { allowedCounts, COUNT_TASKS, countDeal, countPlatformFee, countPricePaise, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
+import { chargeCampaignFee, getEnabled, getFees, platformFeeOn, refreshCustomPlatforms, refundCampaignFee } from './fees';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
 import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, OTHER_PLATFORM, platformName, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
@@ -163,7 +163,9 @@ export async function listMine(userId: string, query: MineQuery) {
 
 /** Price per link for each app, plus the influencer's spendable wallet balance. */
 export async function fees(user: Express.AuthUser) {
-  const [feesPaise, enabled] = await Promise.all([getFees(), getEnabled()]);
+  const [feesPaise, enabled, platformFee] = await Promise.all([getFees(), getEnabled(), getConfig('campaign.platformFee')]);
+  // Only influencers (and admins) see the platform fee.
+  const seesFee = user.role !== 'USER';
   // Apps the admin added: the app shows them and checks links with these websites.
   const custom = (await refreshCustomPlatforms()).map((c) => ({ key: c.key, name: c.name, domains: c.domains }));
   let availablePaise: number | null = null;
@@ -179,7 +181,10 @@ export async function fees(user: Express.AuthUser) {
     name: TASK_LABELS[t].name,
     unit: TASK_LABELS[t].unit,
     // Each choice with its full price, e.g. 50 likes ₹20, 100 likes ₹40. The app shows only these.
-    options: allowedCounts(tasks[t]).map((count) => ({ count, pricePaise: countPricePaise(tasks[t], count)! })),
+    options: allowedCounts(tasks[t]).map((count) => {
+      const pricePaise = countPricePaise(tasks[t], count)!;
+      return { count, pricePaise, ...(seesFee ? { platformFeePaise: countPlatformFee(tasks[t], count, pricePaise, platformFee) } : {}) };
+    }),
     // For apps built before options: price per person, smallest and largest count.
     pricePaise: Math.round(tasks[t].pricePaise / tasks[t].size),
     min: tasks[t].size,
@@ -192,8 +197,14 @@ export async function fees(user: Express.AuthUser) {
     custom,
     countTasks,
     availablePaise,
-    // Only influencers (and admins) see the platform fee.
-    ...(user.role === 'USER' ? {} : { platformFee: await getConfig('campaign.platformFee') }),
+    ...(seesFee
+      ? {
+          // The part of each price that is the platform fee.
+          platformFeesPaise: Object.fromEntries(Object.entries(feesPaise).map(([k, v]) => [k, Number(platformFeeOn(BigInt(v), platformFee))])),
+          // Older apps add this on top of the price. The fee is inside the price now, so nothing is added.
+          platformFee: { type: 'FIXED', value: 0 },
+        }
+      : {}),
   };
 }
 
@@ -240,14 +251,15 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     throw ApiError.validation(message, [{ path: 'target', message }]);
   }
   const targetSetting = target ? tasks[target.task] : null;
-  const targetFee = target && targetSetting ? BigInt(countPricePaise(targetSetting, target.count)!) : undefined;
+  const deal = target && targetSetting ? await countDeal(targetSetting, target.count) : null;
 
   // We pay the users, so only the admin's settings decide the reward, the tasks and the budget.
   // body.rewardPaise, budgetPaise and activities (older website) are ignored.
   const rewards: Record<string, number> = { ...CONFIG_DEFAULTS['campaign.rewardsPaise'], ...(await getConfig('campaign.rewardsPaise')) };
   const customApp = findCustom(platform);
   if (customApp) rewards[platform] = customApp.rewardPaise;
-  const rewardPaise = rewardFree ? 0 : Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise')));
+  // Count-based: the users share the price after the platform fee. Other links: the app's "Reward per user".
+  const rewardPaise = deal ? deal.rewardPaise : rewardFree ? 0 : Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise')));
   // Google: the review is never paid; a separate visit-photo task can be (admin setting).
   const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;
   const defaultBudget = Number(await getConfig('campaign.defaultBudgetPaise'));
@@ -296,6 +308,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
             approvedAt: autoApprove ? now : null,
             targetTask: target?.task ?? null,
             targetCount: target?.count ?? null,
+            missingRefundPaise: BigInt(deal?.rewardPaise ?? 0),
             budget: { create: { totalPaise: BigInt(budgetPaise) } },
             // One slot per person needed; users take them first come, first served.
             slots: target && targetSetting ? { create: { totalSlots: target.count, batchSize: targetSetting.size } } : undefined,
@@ -319,7 +332,8 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
           campaignId: id,
           title: body.title,
           platform,
-          amount: targetFee,
+          amount: deal ? BigInt(deal.pricePaise) : undefined,
+          platformFee: deal ? BigInt(deal.platformFeePaise) : undefined,
           what: target ? targetLabel(target.task, target.count) : undefined,
           expectedTotalPaise: body.expectedTotalPaise,
         });
@@ -388,17 +402,21 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
         // Count-based: charged again at today's price per link (same share of a link if the size changed).
         const task = COUNT_TASKS.find((t) => t === campaign.targetTask);
         const count = campaign.targetCount ?? 0;
-        let amount: bigint | undefined;
-        if (task && count > 0) {
-          const s = (await getCountTasks())[task];
-          amount = BigInt(countPricePaise(s, count) ?? Math.ceil((count * s.pricePaise) / s.size));
+        const deal = task && count > 0 ? await countDeal((await getCountTasks())[task], count) : null;
+        if (deal) {
+          // Today's price, so also today's share for each user.
+          const reward = BigInt(deal.rewardPaise);
+          await tx.campaign.update({ where: { id: campaignId }, data: { missingRefundPaise: reward } });
+          await tx.campaignActivity.updateMany({ where: { campaignId }, data: { rewardPaise: reward } });
+          await tx.campaignBudget.update({ where: { campaignId }, data: { totalPaise: reward * BigInt(count) } });
         }
         feePaise = await chargeCampaignFee(tx, {
           userId,
           campaignId,
           title: body.title ?? campaign.title,
           platform,
-          amount,
+          amount: deal ? BigInt(deal.pricePaise) : undefined,
+          platformFee: deal ? BigInt(deal.platformFeePaise) : undefined,
           what: task ? targetLabel(task, count) : undefined,
           expectedTotalPaise: null,
         });
@@ -415,6 +433,8 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
         startDate: body.startDate,
         endDate: body.endDate,
         status: 'PENDING_APPROVAL',
+        // Not approved yet, so a cancel gives the whole price back.
+        approvedAt: null,
         rejectionReason: null,
       },
       include: campaignIncludeWithLinks,

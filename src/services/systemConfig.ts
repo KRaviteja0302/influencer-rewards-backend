@@ -17,8 +17,8 @@ export const CONFIG_DEFAULTS = {
     number
   >,
   // Count-based tasks: one link = `size` people (e.g. 50 likes) for `pricePaise` (e.g. ₹20).
-  // The influencer may buy up to `maxPacks` of them (1 = only 50). Each user gets the app's reward
-  // from campaign.rewardsPaise and the price is the app's campaign.feesPaise (rewardPaise and pricePaise here are old and not used).
+  // The influencer may buy up to `maxPacks` of them (1 = only 50). The users share the price after the
+  // platform fee, and the price is the app's campaign.feesPaise (rewardPaise and pricePaise here are old and not used).
   // Off = that app uses the normal price per link.
   'campaign.countTasks': {
     INSTAGRAM_LIKE: { enabled: false, size: 50, pricePaise: 2_000, maxPacks: 1 },
@@ -214,14 +214,14 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.autoApprove':
     'true: campaigns from VERIFIED influencers go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
-  'campaign.rewardsPaise': 'Reward paid to each user per app for new campaigns, in paise (₹10 = 1000). Allowed ₹1–₹1,000. GOOGLE_VISIT pays for a visit photo on Google campaigns (0 = off); Google reviews themselves are never paid.',
+  'campaign.rewardsPaise': 'Reward paid to each user per app for links without a count, in paise (₹10 = 1000). Allowed ₹1–₹1,000. GOOGLE_VISIT pays for a visit photo on Google campaigns (0 = off); Google reviews themselves are never paid.',
   'campaign.defaultRewardPaise': 'Not used any more (see campaign.rewardsPaise). Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
   'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), most links per campaign (maxPacks), minimum watch minutes.',
   'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
-  'campaign.platformFee': 'Platform fee added to the campaign price, shown to influencers only: FIXED (paise per campaign) or PERCENT (of the price). 0 = no fee.',
+  'campaign.platformFee': 'Platform fee taken from inside the price, shown to influencers only: FIXED (paise per link) or PERCENT (of the price). 0 = no fee.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
   'campaign.defaultBudgetPaise': 'Most money (paise) users can get from one link without a count (₹1,000 = 100000). Admins can change a campaign\'s budget later.',

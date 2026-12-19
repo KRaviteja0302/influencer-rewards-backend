@@ -1,12 +1,13 @@
 import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import type { ActivityInput } from './schema';
-import { getFees } from './fees';
+import { ApiError } from '../../utils/ApiError';
+import { getFees, platformFeeOn } from './fees';
 import type { CampaignPlatform } from './platform';
 
 /**
  * Count-based campaigns: the influencer picks a task and how many people (e.g. 100 likes).
- * One link = `size` people for the app's price per link (e.g. 50 likes = ₹20); up to `maxPacks` times. Each user gets the reward;
- * the budget is count × reward, so the campaign stops by itself once that many are paid.
+ * One link = `size` people for the app's price per link (e.g. 50 likes = ₹20); up to `maxPacks` times. The platform fee is
+ * taken out first and the rest is shared by the users, so a campaign never pays out more than its price.
  */
 export const COUNT_TASKS = ['INSTAGRAM_LIKE', 'YOUTUBE_SHORT', 'YOUTUBE_LONG'] as const;
 export type CountTask = (typeof COUNT_TASKS)[number];
@@ -52,7 +53,22 @@ export function countPricePaise(s: CountTaskSetting, count: number): number | nu
   return packs * s.pricePaise;
 }
 
-/** What each user does. The reward is the app's "Reward per user" (one setting for both kinds of link). */
+/** Platform fee inside the price for `count` people. A fixed fee is per link. */
+export function countPlatformFee(s: CountTaskSetting, count: number, pricePaise: number, f: { type: 'FIXED' | 'PERCENT'; value: number }): number {
+  return Number(platformFeeOn(BigInt(pricePaise), f.type === 'FIXED' ? { type: 'FIXED', value: Math.round((f.value * count) / s.size) } : f));
+}
+
+/** Price, platform fee and each user's share for `count` people. */
+export async function countDeal(s: CountTaskSetting, count: number) {
+  // A re-send after the admin changed the size pays the same share of a link.
+  const pricePaise = countPricePaise(s, count) ?? Math.ceil((count * s.pricePaise) / s.size);
+  const platformFeePaise = countPlatformFee(s, count, pricePaise, await getConfig('campaign.platformFee'));
+  const rewardPaise = Math.floor((pricePaise - platformFeePaise) / count);
+  if (rewardPaise < 1) throw ApiError.conflict('This cannot be posted right now because its price is set too low. Please contact support.', { reason: 'PRICE_TOO_LOW' });
+  return { pricePaise, platformFeePaise, rewardPaise };
+}
+
+/** What each user does. `rewardPaise` is the user's share of the price. */
 export function countTaskActivity(task: CountTask, s: CountTaskSetting, rewardPaise: number): ActivityInput {
   const m = s.watchMinutes ?? 15;
   const text: Record<CountTask, { title: string; instructions: string }> = {

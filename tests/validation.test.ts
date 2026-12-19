@@ -320,6 +320,7 @@ describe('platform fee and slot maths', () => {
     expect(platformFeeOn(10_000n, { type: 'PERCENT', value: 10 })).toBe(1_000n);
     expect(platformFeeOn(255n, { type: 'PERCENT', value: 10 })).toBe(26n);
     expect(platformFeeOn(0n, { type: 'FIXED', value: 500 })).toBe(0n);
+    expect(platformFeeOn(300n, { type: 'FIXED', value: 500 })).toBe(300n);
     expect(() => validateConfigValue('campaign.platformFee', { type: 'PERCENT', value: 10 })).not.toThrow();
     expect(() => validateConfigValue('campaign.platformFee', { type: 'PERCENT', value: 101 })).toThrow();
     expect(() => validateConfigValue('campaign.platformFee', { type: 'FIXED', value: -1 })).toThrow();

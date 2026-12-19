@@ -162,6 +162,8 @@ export function campaignDTO(c: CampaignMaybeLinks, opts: { includeLinks?: boolea
   if (opts.includeLinks) {
     dto.feePaise = toNum(c.feePaise);
     dto.platformFeePaise = toNum(c.platformFeePaise);
+    // Given back for likes (or people) that did not come.
+    dto.refundedPaise = toNum(c.refundedPaise);
   }
   if (c.links) {
     // Oldest active link = the campaign's main tracking code. Users' apps call

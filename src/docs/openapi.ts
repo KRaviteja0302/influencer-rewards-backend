@@ -138,6 +138,7 @@ const schemas: Record<string, JsonSchema> = {
     budget: ref('Budget'), activities: arr(ref('Activity')), links: arr(ref('CampaignLink')),
     stats: ref('CampaignStats'), feePaise: { type: 'integer', description: 'owner / admin only: price + platform fee taken from the influencer wallet (0 after a refund)' },
     platformFeePaise: { type: 'integer', description: 'owner / admin only: platform fee inside feePaise' },
+    refundedPaise: { type: 'integer', description: 'owner / admin only: given back for likes (or people) that did not come' },
     myProgress: arr(obj({ activityId: uuid, submissionStatus: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] }, count: int })),
   }),
   EvidenceFile: obj({ id: uuid, url: str, mimeType: str, sizeBytes: int }),

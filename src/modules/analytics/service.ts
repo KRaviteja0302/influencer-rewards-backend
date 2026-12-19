@@ -351,11 +351,12 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
         WHERE wt.reference_type = 'CAMPAIGN' AND wt.reference_id = c.id AND wt.source = 'CAMPAIGN_FUNDING' AND wt.type = 'DEBIT'
       ) t ON true
       WHERE c.platform_fee_paise > 0 AND t.paid_at >= ${r.from} AND t.paid_at <= ${r.to}`,
-    // The most that live campaigns can still pay to users (screenshots already sent are in the user wallets as waiting).
+    // The most that campaigns can still pay to users or give back for missing likes (screenshots already sent are in the user wallets as waiting).
     prisma.$queryRaw<{ amount: bigint }[]>`
       SELECT COALESCE(sum(GREATEST(b.total_paise - b.spent_paise - b.reserved_paise, 0)), 0)::bigint AS amount
       FROM campaign_budgets b JOIN campaigns c ON c.id = b.campaign_id
-      WHERE c.status IN ('PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED')`,
+      WHERE c.status IN ('PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED')
+        OR (c.status IN ('COMPLETED', 'CANCELLED') AND c.missing_refund_paise > 0 AND c.settled_at IS NULL)`,
   ]);
 
   const sum = (f: (row: SumRow) => boolean) => ledger.filter(f).reduce((s, row) => s + toNum(row.amount), 0);

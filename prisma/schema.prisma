@@ -283,28 +283,33 @@ model AdminUser {
 // ───────────────────────────── Campaigns ─────────────────────────────
 
 model Campaign {
-  id               String         @id @default(uuid()) @db.Uuid
-  influencerId     String         @map("influencer_id") @db.Uuid
-  title            String         @db.VarChar(150)
-  description      String
-  instructions     String?
-  imageUrl         String?        @map("image_url")
-  reelUrl          String         @map("reel_url")
-  status           CampaignStatus @default(PENDING_APPROVAL)
-  rejectionReason  String?        @map("rejection_reason")
+  id                 String         @id @default(uuid()) @db.Uuid
+  influencerId       String         @map("influencer_id") @db.Uuid
+  title              String         @db.VarChar(150)
+  description        String
+  instructions       String?
+  imageUrl           String?        @map("image_url")
+  reelUrl            String         @map("reel_url")
+  status             CampaignStatus @default(PENDING_APPROVAL)
+  rejectionReason    String?        @map("rejection_reason")
   /// Price taken from the influencer's wallet for this campaign (0 after a refund).
-  feePaise         BigInt         @default(0) @map("fee_paise")
+  feePaise           BigInt         @default(0) @map("fee_paise")
   /// Count-based campaign: task chosen (e.g. INSTAGRAM_LIKE) and how many people. Null = price per link.
-  targetTask       String?        @map("target_task") @db.VarChar(30)
-  targetCount      Int?           @map("target_count")
+  targetTask         String?        @map("target_task") @db.VarChar(30)
+  targetCount        Int?           @map("target_count")
   /// Part of feePaise that is the platform fee. Only the influencer and admins see it.
-  platformFeePaise BigInt         @default(0) @map("platform_fee_paise")
-  startDate        DateTime       @map("start_date")
-  endDate          DateTime       @map("end_date")
-  approvedAt       DateTime?      @map("approved_at")
-  approvedById     String?        @map("approved_by_id") @db.Uuid
-  createdAt        DateTime       @default(now()) @map("created_at")
-  updatedAt        DateTime       @updatedAt @map("updated_at")
+  platformFeePaise   BigInt         @default(0) @map("platform_fee_paise")
+  /// Count-based: money given back for each missing person when the campaign ends (0 = older campaigns, no refund).
+  missingRefundPaise BigInt         @default(0) @map("missing_refund_paise")
+  /// What was given back for missing people, and when that was worked out.
+  refundedPaise      BigInt         @default(0) @map("refunded_paise")
+  settledAt          DateTime?      @map("settled_at")
+  startDate          DateTime       @map("start_date")
+  endDate            DateTime       @map("end_date")
+  approvedAt         DateTime?      @map("approved_at")
+  approvedById       String?        @map("approved_by_id") @db.Uuid
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
 
   influencer          Influencer            @relation(fields: [influencerId], references: [id], onDelete: Restrict)
   budget              CampaignBudget?

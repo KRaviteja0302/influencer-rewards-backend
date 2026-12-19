@@ -3,7 +3,7 @@ import { formatINR, ledgerKeys } from '../../lib/money';
 import type { Tx } from '../../lib/prisma';
 import { CONFIG_DEFAULTS, getConfig } from '../../services/systemConfig';
 import { ApiError } from '../../utils/ApiError';
-import { applyLedgerOp, lockRow, lockWallet } from '../wallet/ledger';
+import { applyLedgerOp, lockBudget, lockRow, lockWallet } from '../wallet/ledger';
 import { getCustomPlatforms, platformName, setCustomPlatforms, type CampaignPlatform } from './platform';
 
 /**
@@ -41,26 +41,23 @@ export async function feeFor(platform: CampaignPlatform): Promise<bigint> {
   return BigInt((await getFees())[platform] ?? 0);
 }
 
-/** Platform fee on top of the campaign price (admin setting). A free link has no fee. */
+/** Platform fee taken from inside the price (admin setting), never more than the price. */
 export function platformFeeOn(price: bigint, f: { type: 'FIXED' | 'PERCENT'; value: number }): bigint {
   if (price <= 0n) return 0n;
-  return f.type === 'PERCENT' ? (price * BigInt(f.value) + 50n) / 100n : BigInt(f.value);
+  const fee = f.type === 'PERCENT' ? (price * BigInt(f.value) + 50n) / 100n : BigInt(f.value);
+  return fee < price ? fee : price;
 }
 
-/** Takes the price + platform fee from the wallet and returns the total. Call inside withTx, after the campaign row exists. */
+/** Takes the price (the platform fee is inside it) from the wallet and returns it. Call inside withTx, after the campaign row exists. */
 export async function chargeCampaignFee(
   tx: Tx,
-  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform; amount?: bigint; what?: string; expectedTotalPaise?: number | null },
+  input: { userId: string; campaignId: string; title: string; platform: CampaignPlatform; amount?: bigint; platformFee?: bigint; what?: string; expectedTotalPaise?: number | null },
 ): Promise<bigint> {
   // Count-based campaigns pass their own amount (count × price per person).
-  const price = input.amount ?? (await feeFor(input.platform));
-  const platformFee = platformFeeOn(price, await getConfig('campaign.platformFee'));
-  const fee = price + platformFee;
+  const fee = input.amount ?? (await feeFor(input.platform));
+  const platformFee = input.platformFee ?? platformFeeOn(fee, await getConfig('campaign.platformFee'));
   // New campaigns say what total was on the screen, so nobody pays an amount they did not see.
-  // Apps from before the platform fee do not send it. Null = a re-send, which has no price screen.
-  if (input.expectedTotalPaise === undefined && platformFee > 0n) {
-    throw ApiError.conflict(`The price is ${formatINR(fee)} with the platform fee. Please update the app to continue.`, { reason: 'UPDATE_APP' });
-  }
+  // Null = a re-send, which has no price screen.
   if (typeof input.expectedTotalPaise === 'number' && BigInt(input.expectedTotalPaise) !== fee) {
     throw ApiError.conflict(`The price changed to ${formatINR(fee)}. Please check it and send again.`, { reason: 'PRICE_CHANGED', feePaise: Number(fee) });
   }
@@ -92,17 +89,17 @@ export async function chargeCampaignFee(
 }
 
 /**
- * Gives the price back when the campaign never reached users: rejected by an admin, or cancelled
- * before it was ever approved. Call inside withTx after the status change. Returns what was refunded.
+ * Gives the whole price back when the campaign never reached users: rejected by an admin, or cancelled
+ * before it was approved or before its start date. Call inside withTx after the status change. Returns what was refunded.
  */
 export async function refundCampaignFee(tx: Tx, campaignId: string, actorId: string | null) {
   if (!(await lockRow(tx, 'campaigns', campaignId))) return null;
   const c = await tx.campaign.findUniqueOrThrow({
     where: { id: campaignId },
-    select: { feePaise: true, status: true, approvedAt: true, title: true, influencer: { select: { userId: true } } },
+    select: { feePaise: true, status: true, approvedAt: true, startDate: true, title: true, influencer: { select: { userId: true } } },
   });
   if (c.feePaise <= 0n) return null;
-  if (c.status !== 'REJECTED' && !(c.status === 'CANCELLED' && !c.approvedAt)) return null;
+  if (c.status !== 'REJECTED' && !(c.status === 'CANCELLED' && (!c.approvedAt || c.startDate > new Date()))) return null;
   const charge = await tx.walletTransaction.findFirst({
     where: { referenceType: 'CAMPAIGN', referenceId: campaignId, source: 'CAMPAIGN_FUNDING', type: 'DEBIT' },
     orderBy: { createdAt: 'desc' },
@@ -121,6 +118,43 @@ export async function refundCampaignFee(tx: Tx, campaignId: string, actorId: str
       createdById: actorId,
     },
   );
-  await tx.campaign.update({ where: { id: campaignId }, data: { feePaise: 0n, platformFeePaise: 0n } });
+  await tx.campaign.update({ where: { id: campaignId }, data: { feePaise: 0n, platformFeePaise: 0n, missingRefundPaise: 0n } });
   return { userId: c.influencer.userId, amountPaise: c.feePaise, title: c.title };
+}
+
+/**
+ * Count-based campaign that ended with people missing: gives back their share of the price. The platform
+ * fee is kept. Waits until every screenshot is checked. Safe to run many times or on several servers.
+ *
+ * The budget row is the lock (as for new proof), and the budget is closed in the same step, so no late
+ * proof can be paid from money that was given back.
+ */
+export async function refundMissingPeople(tx: Tx, campaignId: string) {
+  const budget = await lockBudget(tx, campaignId);
+  const c = await tx.campaign.findUniqueOrThrow({
+    where: { id: campaignId },
+    select: { status: true, title: true, approvedAt: true, startDate: true, settledAt: true, targetTask: true, targetCount: true, missingRefundPaise: true, influencer: { select: { userId: true } } },
+  });
+  const ended = c.status === 'COMPLETED' || c.status === 'CANCELLED';
+  if (!ended || !c.approvedAt || c.startDate > new Date() || c.settledAt || c.missingRefundPaise <= 0n) return null;
+  if (await tx.activitySubmission.count({ where: { campaignId, status: 'PENDING' } })) return null;
+  const done = await tx.activitySubmission.count({ where: { campaignId, status: 'APPROVED' } });
+  const missing = Math.max(0, (c.targetCount ?? 0) - done);
+  const amountPaise = BigInt(missing) * c.missingRefundPaise;
+  await tx.campaignBudget.update({ where: { id: budget.id }, data: { totalPaise: budget.spentPaise + budget.reservedPaise } });
+  await tx.campaign.update({ where: { id: campaignId }, data: { settledAt: new Date(), refundedPaise: amountPaise } });
+  if (amountPaise <= 0n) return null;
+  await applyLedgerOp(
+    tx,
+    await lockWallet(tx, c.influencer.userId),
+    { kind: 'CAMPAIGN_FEE_REFUND', amount: amountPaise },
+    {
+      key: ledgerKeys.campaignRefund(campaignId, 'missing'),
+      description: `Refund for ${missing} missing ${c.targetTask === 'INSTAGRAM_LIKE' ? 'likes' : 'people'}: "${c.title}"`.slice(0, 500),
+      referenceType: 'CAMPAIGN',
+      referenceId: campaignId,
+      createdById: null,
+    },
+  );
+  return { userId: c.influencer.userId, title: c.title, amountPaise, missing, done, unit: c.targetTask === 'INSTAGRAM_LIKE' ? 'likes' : 'people' };
 }

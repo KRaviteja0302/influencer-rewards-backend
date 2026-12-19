@@ -122,17 +122,19 @@ export async function setUserStatus(id: string, status: 'ACTIVE' | 'SUSPENDED', 
 
 /** Work that must be finished first, so nobody loses money or leaves a live campaign without an owner. */
 async function assertNothingOpen(userId: string) {
-  const [screenshots, withdrawals, topups, campaigns] = await Promise.all([
+  const [screenshots, withdrawals, topups, campaigns, refunds] = await Promise.all([
     prisma.activitySubmission.count({ where: { userId, status: 'PENDING' } }),
     prisma.withdrawal.count({ where: { userId, status: { in: ['REQUESTED', 'APPROVED', 'PROCESSING'] } } }),
     prisma.walletTopup.count({ where: { userId, status: 'PENDING' } }),
     prisma.campaign.count({ where: { influencer: { userId }, status: { in: ['PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED'] } } }),
+    prisma.campaign.count({ where: { influencer: { userId }, status: { in: ['COMPLETED', 'CANCELLED'] }, approvedAt: { not: null }, missingRefundPaise: { gt: 0 }, settledAt: null } }),
   ]);
   const open = [
     screenshots && `${screenshots} screenshot(s) to check`,
     withdrawals && `${withdrawals} withdrawal(s) to pay or reject`,
     topups && `${topups} add-money request(s) to check`,
     campaigns && `${campaigns} campaign(s) to complete or cancel`,
+    refunds && `${refunds} ended campaign(s) with a refund still to come (check their screenshots)`,
   ].filter(Boolean);
   if (open.length) throw ApiError.conflict(`Finish these first: ${open.join(', ')}`);
 }

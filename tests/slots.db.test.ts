@@ -336,7 +336,7 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     await set('campaign.countTasks', { INSTAGRAM_LIKE: { ...task, enabled: true, size: 20 }, YOUTUBE_SHORT: task, YOUTUBE_LONG: { ...task, watchMinutes: 15 } });
     await set('campaign.rewardsPaise', { INSTAGRAM: 100, YOUTUBE: 1000, FACEBOOK: 1000, X: 1000, GOOGLE_VISIT: 0 });
     await set('campaign.defaultBudgetPaise', 5000);
-    await set('campaign.platformFee', { type: 'FIXED', value: 500 });
+    await set('campaign.platformFee', { type: 'FIXED', value: 1000 });
     await set('campaign.autoApprove', true as never);
     const owner = await db.user.create({ data: { phone: `+91${phone++}`, role: 'INFLUENCER', influencer: { create: { displayName: 'Payer', verificationStatus: 'VERIFIED' } }, wallet: { create: {} } } });
     const ref = crypto.randomUUID();
@@ -346,13 +346,13 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
 
     // Instagram price ₹30 → 20 likes ₹30, 40 likes ₹60.
     const shown = (await campaigns.fees({ id: owner.id, role: 'INFLUENCER' } as never)).countTasks[0]!;
-    expect(shown.options.slice(0, 2)).toEqual([{ count: 20, pricePaise: 3000 }, { count: 40, pricePaise: 6000 }]);
-    const likes = (await campaigns.create(owner.id, { title: 'Likes', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 20 }, expectedTotalPaise: 3500 } as never, actor)) as { id: string };
+    expect(shown.options.slice(0, 2)).toEqual([{ count: 20, pricePaise: 3000, platformFeePaise: 1000 }, { count: 40, pricePaise: 6000, platformFeePaise: 2000 }]);
+    const likes = (await campaigns.create(owner.id, { title: 'Likes', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 20 }, expectedTotalPaise: 3000 } as never, actor)) as { id: string };
 
     // An influencer who asks for a huge reward and budget gets the admin's values.
     const yt = (await campaigns.create(
       owner.id,
-      { title: 'Video', reelUrl: 'https://youtu.be/dQw4w9WgXcQ', rewardPaise: 99_999, budgetPaise: 100_000_000, activities: [{ type: 'LIKE', title: 'Like it', rewardPaise: 99_999 }], expectedTotalPaise: 10_500 } as never,
+      { title: 'Video', reelUrl: 'https://youtu.be/dQw4w9WgXcQ', rewardPaise: 99_999, budgetPaise: 100_000_000, activities: [{ type: 'LIKE', title: 'Like it', rewardPaise: 99_999 }], expectedTotalPaise: 10_000 } as never,
       actor,
     )) as { id: string };
     const b = await db.campaignBudget.findUniqueOrThrow({ where: { campaignId: yt.id }, include: { campaign: { include: { activities: true } } } });
@@ -365,15 +365,63 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     await db.campaignActivity.update({ where: { id: activityId }, data: { requiresEvidence: false } });
     const c = { id: likes.id, activityId };
     const s1 = await submit(c, u1!);
-    await submit(c, u2!);
+    const s2 = await submit(c, u2!);
     await submissions.approve(s1.id, undefined, actor);
 
+    // ₹30 − ₹10 platform fee = ₹20 for 20 users.
+    expect(Number((await db.campaignActivity.findUniqueOrThrow({ where: { id: activityId } })).rewardPaise)).toBe(100);
+
     const audit = await adminMoneyAudit({});
-    // Income ₹30 + ₹5 + ₹100 + ₹5 = ₹140, of which ₹10 platform fee. ₹1 reward → profit ₹139.
-    expect(audit.period).toMatchObject({ topupsPaise: 50_000, incomePaise: 14_000, platformFeesPaise: 1000, rewardsPaidPaise: 100, rewardsWaitingPaise: 100, profitPaise: 13_900 });
-    // Bank ₹500 − influencer wallet ₹360 − user wallets ₹2 − still to pay (18 likes ₹18 + video ₹50) = ₹70.
-    expect(audit.now).toMatchObject({ bankShouldHavePaise: 50_000, liveRewardsPaise: 6800, yoursPaise: 7000 });
-    expect(audit.now.influencerBalance.totalPaise).toBe(36_000);
+    // Income ₹30 + ₹100 = ₹130, of which ₹20 platform fee. ₹1 reward → profit ₹129.
+    expect(audit.period).toMatchObject({ topupsPaise: 50_000, incomePaise: 13_000, platformFeesPaise: 2000, rewardsPaidPaise: 100, rewardsWaitingPaise: 100, profitPaise: 12_900 });
+    // Bank ₹500 − influencer wallet ₹370 − user wallets ₹2 − still to pay (18 likes ₹18 + video ₹50) = ₹60.
+    expect(audit.now).toMatchObject({ bankShouldHavePaise: 50_000, liveRewardsPaise: 6800, yoursPaise: 6000 });
+    expect(audit.now.influencerBalance.totalPaise).toBe(37_000);
+
+    // ── ended early: the refund waits for the open screenshot, then comes exactly once ──
+    const { processMissingRefunds } = await import('../src/jobs/missingRefund');
+    const walletOf = async () => Number((await db.wallet.findUniqueOrThrow({ where: { userId: owner.id } })).availablePaise);
+    await processMissingRefunds();
+    expect(await walletOf()).toBe(37_000); // still live
+    await campaigns.cancel(owner.id, likes.id, actor);
+    await processMissingRefunds();
+    expect(await walletOf()).toBe(37_000); // one screenshot is not checked yet
+    expect((await adminMoneyAudit({})).now.yoursPaise).toBe(6000);
+    await submissions.approve(s2.id, undefined, actor);
+    await Promise.all([processMissingRefunds(), processMissingRefunds(), processMissingRefunds()]);
+    await processMissingRefunds();
+    // 2 of 20 likes came: 18 × ₹1 back, the ₹10 fee stays.
+    expect(await walletOf()).toBe(38_800);
+    expect(await db.campaign.findUniqueOrThrow({ where: { id: likes.id } })).toMatchObject({ refundedPaise: 1800n, platformFeePaise: 1000n });
+    const after = await adminMoneyAudit({});
+    expect(after.period).toMatchObject({ refundsPaise: 1800, platformFeesPaise: 2000, incomePaise: 11_200 });
+    expect(after.now).toMatchObject({ liveRewardsPaise: 5000, yoursPaise: 6000 });
+
+    // ── the user's example: ₹30 for 50 likes = ₹0.40 each ──
+    await set('campaign.countTasks', { INSTAGRAM_LIKE: { ...task, enabled: true, size: 50 }, YOUTUBE_SHORT: task, YOUTUBE_LONG: { ...task, watchMinutes: 15 } });
+    await set('campaign.autoApprove', false as never);
+    const body = { title: 'Fifty', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 50 }, expectedTotalPaise: 3000 };
+    const fifty = (await campaigns.create(owner.id, body as never, actor)) as { id: string };
+    const rewardOf = async () => Number((await db.campaignActivity.findFirstOrThrow({ where: { campaignId: fifty.id } })).rewardPaise);
+    expect(await rewardOf()).toBe(40);
+    expect(await walletOf()).toBe(35_800);
+
+    // Rejected: everything back. Sent again after a price change: today's price and share. Cancelled before approval: everything back.
+    const { reject } = await import('../src/modules/approvals/service');
+    await reject(fifty.id, 'Wrong link', actor);
+    expect(await walletOf()).toBe(38_800);
+    await set('campaign.feesPaise', { ...fees, INSTAGRAM: 6000 });
+    await campaigns.update(owner.id, fifty.id, { title: 'Fifty again' } as never, actor);
+    expect(await walletOf()).toBe(32_800);
+    expect(await rewardOf()).toBe(100);
+    await campaigns.cancel(owner.id, fifty.id, actor);
+    await processMissingRefunds();
+    expect(await walletOf()).toBe(38_800);
+
+    // Nothing left for users: refused, and no money is taken.
+    await set('campaign.feesPaise', { ...fees, INSTAGRAM: 1000 });
+    await expect(campaigns.create(owner.id, { ...body, expectedTotalPaise: 1000 } as never, actor)).rejects.toThrow('price is set too low');
+    expect(await walletOf()).toBe(38_800);
     invalidateConfigCache();
   });
 
