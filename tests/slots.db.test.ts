@@ -319,6 +319,64 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(await db.activitySubmission.findUniqueOrThrow({ where: { id: s.id } })).toMatchObject({ status: 'APPROVED', instagramUsername: null, note: null });
   });
 
+  it('money: one price per app, admin decides rewards and budget, and the audit adds up', async () => {
+    const campaigns = await import('../src/modules/campaigns/service');
+    const { adminMoneyAudit } = await import('../src/modules/analytics/service');
+    const { applyLedgerOp, lockWallet } = await import('../src/modules/wallet/ledger');
+    const { invalidateConfigCache } = await import('../src/services/systemConfig');
+    const { withTx } = await import('../src/lib/prisma');
+    const set = async (key: string, value: object | number) => {
+      await db.systemConfig.upsert({ where: { key }, create: { key, value }, update: { value } });
+      invalidateConfigCache();
+    };
+    const fees = { INSTAGRAM: 3000, YOUTUBE: 10_000, FACEBOOK: 10_000, GOOGLE_REVIEW: 8000, X: 10_000 };
+    const task = { enabled: false, size: 50, pricePaise: 2000, maxPacks: 20 };
+    await set('campaign.feesPaise', fees);
+    // The old price saved here (₹20) must not be used any more.
+    await set('campaign.countTasks', { INSTAGRAM_LIKE: { ...task, enabled: true, size: 20 }, YOUTUBE_SHORT: task, YOUTUBE_LONG: { ...task, watchMinutes: 15 } });
+    await set('campaign.rewardsPaise', { INSTAGRAM: 100, YOUTUBE: 1000, FACEBOOK: 1000, X: 1000, GOOGLE_VISIT: 0 });
+    await set('campaign.defaultBudgetPaise', 5000);
+    await set('campaign.platformFee', { type: 'FIXED', value: 500 });
+    await set('campaign.autoApprove', true as never);
+    const owner = await db.user.create({ data: { phone: `+91${phone++}`, role: 'INFLUENCER', influencer: { create: { displayName: 'Payer', verificationStatus: 'VERIFIED' } }, wallet: { create: {} } } });
+    const ref = crypto.randomUUID();
+    await withTx(async (tx) => {
+      await applyLedgerOp(tx, await lockWallet(tx, owner.id), { kind: 'TOPUP_CREDIT', amount: 50_000n }, { key: `topup:${ref}`, description: 'Top-up', referenceType: 'WALLET_TOPUP', referenceId: ref, createdById: null });
+    });
+
+    // Instagram price ₹30 → 20 likes ₹30, 40 likes ₹60.
+    const shown = (await campaigns.fees({ id: owner.id, role: 'INFLUENCER' } as never)).countTasks[0]!;
+    expect(shown.options.slice(0, 2)).toEqual([{ count: 20, pricePaise: 3000 }, { count: 40, pricePaise: 6000 }]);
+    const likes = (await campaigns.create(owner.id, { title: 'Likes', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 20 }, expectedTotalPaise: 3500 } as never, actor)) as { id: string };
+
+    // An influencer who asks for a huge reward and budget gets the admin's values.
+    const yt = (await campaigns.create(
+      owner.id,
+      { title: 'Video', reelUrl: 'https://youtu.be/dQw4w9WgXcQ', rewardPaise: 99_999, budgetPaise: 100_000_000, activities: [{ type: 'LIKE', title: 'Like it', rewardPaise: 99_999 }], expectedTotalPaise: 10_500 } as never,
+      actor,
+    )) as { id: string };
+    const b = await db.campaignBudget.findUniqueOrThrow({ where: { campaignId: yt.id }, include: { campaign: { include: { activities: true } } } });
+    expect(Number(b.totalPaise)).toBe(5000);
+    expect(b.campaign.activities.map((a) => Number(a.rewardPaise))).toEqual([1000]);
+
+    // One like is approved, one more is waiting.
+    const [u1, u2] = await makeUsers(2);
+    const activityId = (await db.campaignActivity.findFirstOrThrow({ where: { campaignId: likes.id } })).id;
+    await db.campaignActivity.update({ where: { id: activityId }, data: { requiresEvidence: false } });
+    const c = { id: likes.id, activityId };
+    const s1 = await submit(c, u1!);
+    await submit(c, u2!);
+    await submissions.approve(s1.id, undefined, actor);
+
+    const audit = await adminMoneyAudit({});
+    // Income ₹30 + ₹5 + ₹100 + ₹5 = ₹140, of which ₹10 platform fee. ₹1 reward → profit ₹139.
+    expect(audit.period).toMatchObject({ topupsPaise: 50_000, incomePaise: 14_000, platformFeesPaise: 1000, rewardsPaidPaise: 100, rewardsWaitingPaise: 100, profitPaise: 13_900 });
+    // Bank ₹500 − influencer wallet ₹360 − user wallets ₹2 − still to pay (18 likes ₹18 + video ₹50) = ₹70.
+    expect(audit.now).toMatchObject({ bankShouldHavePaise: 50_000, liveRewardsPaise: 6800, yoursPaise: 7000 });
+    expect(audit.now.influencerBalance.totalPaise).toBe(36_000);
+    invalidateConfigCache();
+  });
+
   it('batch-wise list: 120 people = batches of 50, 50 and 20', async () => {
     const c = await makeCampaign(120);
     const u = await makeUsers(52);

@@ -125,9 +125,6 @@ export function platformOf(link: string): CampaignPlatform {
  */
 export const isRewardFree = (platform: CampaignPlatform): boolean => platform === 'GOOGLE_REVIEW';
 
-export const NO_REVIEW_REWARD_MESSAGE =
-  'Google does not allow paid reviews, so a Google review campaign cannot have a reward, budget or custom activities';
-
 const DEFAULT_ACTIVITY: Record<BuiltinPlatform, { title: string; instructions: string }> = {
   INSTAGRAM: {
     title: 'Engage with the reel',

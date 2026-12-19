@@ -299,7 +299,7 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
   const r = resolveRange(query.from, query.to);
   const opening = await getConfig('audit.openingBalance');
   const start = opening.asOf ? new Date(`${opening.asOf}T00:00:00+05:30`) : new Date(0);
-  const [ledger, withdrawals, openWithdrawals, balances, allTime, daily, influencerRows, userRows] = await Promise.all([
+  const [ledger, withdrawals, openWithdrawals, balances, allTime, daily, influencerRows, userRows, platformFees, liveRewards] = await Promise.all([
     prisma.$queryRaw<SumRow[]>`
       SELECT u.role::text AS role, wt.source::text AS source, wt.type::text AS type, wt.status::text AS status,
              COALESCE(sum(wt.amount_paise), 0)::bigint AS amount, count(*)::int AS n
@@ -343,6 +343,19 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
       GROUP BY u.id, p.full_name, u.phone, w.available_paise, w.pending_paise, w.locked_paise
       ORDER BY earned DESC, withdrawn DESC
       LIMIT 200`,
+    // Platform fee of campaigns paid for in this period (0 again after a refund).
+    prisma.$queryRaw<{ amount: bigint }[]>`
+      SELECT COALESCE(sum(c.platform_fee_paise), 0)::bigint AS amount
+      FROM campaigns c JOIN LATERAL (
+        SELECT max(wt.created_at) AS paid_at FROM wallet_transactions wt
+        WHERE wt.reference_type = 'CAMPAIGN' AND wt.reference_id = c.id AND wt.source = 'CAMPAIGN_FUNDING' AND wt.type = 'DEBIT'
+      ) t ON true
+      WHERE c.platform_fee_paise > 0 AND t.paid_at >= ${r.from} AND t.paid_at <= ${r.to}`,
+    // The most that live campaigns can still pay to users (screenshots already sent are in the user wallets as waiting).
+    prisma.$queryRaw<{ amount: bigint }[]>`
+      SELECT COALESCE(sum(GREATEST(b.total_paise - b.spent_paise - b.reserved_paise, 0)), 0)::bigint AS amount
+      FROM campaign_budgets b JOIN campaigns c ON c.id = b.campaign_id
+      WHERE c.status IN ('PENDING_APPROVAL', 'APPROVED', 'ACTIVE', 'PAUSED')`,
   ]);
 
   const sum = (f: (row: SumRow) => boolean) => ledger.filter(f).reduce((s, row) => s + toNum(row.amount), 0);
@@ -370,6 +383,8 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
   const topupsAll = allTime.inPaise;
   const paidAll = allTime.outPaise;
   const openingPaise = opening.amountPaise;
+  const bankPaise = openingPaise + topupsAll - paidAll;
+  const liveRewardsPaise = toNum(liveRewards[0]?.amount);
 
   // Bank balance at the end of each day: opening + money in − money out, counted from the start day.
   const before = await sinceStart(start, r.from);
@@ -402,6 +417,8 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
       refundsPaise,
       refundsCount: count(isRefund),
       incomePaise,
+      /** Part of incomePaise. */
+      platformFeesPaise: toNum(platformFees[0]?.amount),
       rewardsPaidPaise: rewardsPaise,
       rewardsPaidCount: count(isRewardPaid),
       rewardsWaitingPaise: sum(isRewardWaiting),
@@ -423,7 +440,10 @@ export async function adminMoneyAudit(query: { from?: Date; to?: Date }) {
       topupsAllTimePaise: topupsAll,
       withdrawalsPaidAllTimePaise: paidAll,
       // Opening balance + money received from influencers − money sent to users.
-      bankShouldHavePaise: openingPaise + topupsAll - paidAll,
+      bankShouldHavePaise: bankPaise,
+      liveRewardsPaise,
+      // Bank − money that belongs to influencers and users − what live campaigns can still pay.
+      yoursPaise: bankPaise - influencerBalance.totalPaise - userBalance.totalPaise - liveRewardsPaise,
     },
     daily: days,
     influencers: influencerRows.map((x) => ({

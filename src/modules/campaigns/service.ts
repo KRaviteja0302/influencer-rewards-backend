@@ -20,9 +20,8 @@ import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { lockRow } from '../wallet/ledger';
 import { allowedCounts, COUNT_TASKS, countPricePaise, countTaskActivity, enabledTasksFor, getCountTasks, TASK_LABELS, TASK_PLATFORM, targetLabel } from './countTasks';
 import { chargeCampaignFee, getEnabled, getFees, refreshCustomPlatforms, refundCampaignFee } from './fees';
-import { getRuleMap, validateActivitiesAgainstRules } from '../rewards/service';
 import { canTransition, PUBLIC_VISIBLE_STATUSES, syncCampaignStatuses, syncOne } from './status';
-import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, NO_REVIEW_REWARD_MESSAGE, OTHER_PLATFORM, platformName, platformOf } from './platform';
+import { defaultActivity, findCustom, googleVisitActivity, isRewardFree, OTHER_PLATFORM, platformName, platformOf } from './platform';
 import { DEFAULT_CAMPAIGN_DAYS } from './schema';
 import { batches } from '../slots/queue';
 import type {
@@ -213,9 +212,6 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
   }
   const rewardFree = isRewardFree(platform);
-  if (rewardFree && (body.rewardPaise !== undefined || body.budgetPaise !== undefined || body.activities)) {
-    throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
-  }
   // Count-based (e.g. 100 likes): price, reward and the task come from the admin's task settings.
   const tasks = await getCountTasks();
   const taskChoices = enabledTasksFor(platform, tasks);
@@ -238,10 +234,6 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
           : `Choose ${choices.slice(0, 3).join(', ')}${choices.length > 3 ? ' … ' + choices[choices.length - 1] : ''} ${TASK_LABELS[target.task].unit}`;
       throw ApiError.validation(message, [{ path: 'target', message }]);
     }
-    if (body.activities || body.rewardPaise !== undefined || body.budgetPaise !== undefined) {
-      const message = 'A campaign with a count sets its own tasks, reward and budget';
-      throw ApiError.validation(message, [{ path: 'target', message }]);
-    }
   } else if (taskChoices.length > 0) {
     const names = taskChoices.map((t) => TASK_LABELS[t].name.toLowerCase()).join(' or ');
     const message = `Choose ${names} and how many you need. If you do not see this, please update the app.`;
@@ -250,12 +242,12 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
   const targetSetting = target ? tasks[target.task] : null;
   const targetFee = target && targetSetting ? BigInt(countPricePaise(targetSetting, target.count)!) : undefined;
 
-  // Simple form (title + link): the admin sets the reward per app in the web panel.
-  const adminReward = (body.rewardPaise === undefined && !body.activities) || !!target;
+  // We pay the users, so only the admin's settings decide the reward, the tasks and the budget.
+  // body.rewardPaise, budgetPaise and activities (older website) are ignored.
   const rewards: Record<string, number> = { ...CONFIG_DEFAULTS['campaign.rewardsPaise'], ...(await getConfig('campaign.rewardsPaise')) };
   const customApp = findCustom(platform);
   if (customApp) rewards[platform] = customApp.rewardPaise;
-  const rewardPaise = rewardFree ? 0 : (body.rewardPaise ?? Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise'))));
+  const rewardPaise = rewardFree ? 0 : Number(rewards[platform] ?? (await getConfig('campaign.defaultRewardPaise')));
   // Google: the review is never paid; a separate visit-photo task can be (admin setting).
   const visitPaise = rewardFree ? Number(rewards.GOOGLE_VISIT ?? 0) : 0;
   const defaultBudget = Number(await getConfig('campaign.defaultBudgetPaise'));
@@ -266,20 +258,11 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
         ? visitPaise > 0
           ? Math.max(defaultBudget, visitPaise)
           : 0
-        : (body.budgetPaise ?? Math.max(defaultBudget, rewardPaise));
+        : Math.max(defaultBudget, rewardPaise);
   const activities =
     target && targetSetting
       ? [countTaskActivity(target.task, targetSetting, rewardPaise)]
-      : (body.activities ?? [defaultActivity(platform, rewardPaise), ...(visitPaise > 0 ? [googleVisitActivity(visitPaise)] : [])]);
-  if (activities.some((a) => a.rewardPaise > budgetPaise)) {
-    throw ApiError.validation('Reward per user must not exceed the total budget', [
-      { path: 'budgetPaise', message: 'Reward per user must not exceed the total budget' },
-    ]);
-  }
-  // Reward rules set min/max rewards, so they do not apply to reward-free review campaigns.
-  // The admin's own reward setting is not limited by the reward rules (those limit influencer-chosen rewards).
-  const evidence = rewardFree || adminReward ? activities.map(() => true) : validateActivitiesAgainstRules(activities, await getRuleMap());
-
+      : [defaultActivity(platform, rewardPaise), ...(visitPaise > 0 ? [googleVisitActivity(visitPaise)] : [])];
   const now = new Date();
   const startDate = body.startDate ?? now;
   const endDate = body.endDate ?? new Date(startDate.getTime() + DEFAULT_CAMPAIGN_DAYS * 86_400_000);
@@ -317,12 +300,12 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
             // One slot per person needed; users take them first come, first served.
             slots: target && targetSetting ? { create: { totalSlots: target.count, batchSize: targetSetting.size } } : undefined,
             activities: {
-              create: activities.map((a, i) => ({
+              create: activities.map((a) => ({
                 type: a.type,
                 title: a.title,
                 instructions: a.instructions,
                 rewardPaise: BigInt(a.rewardPaise),
-                requiresEvidence: evidence[i]!,
+                requiresEvidence: true,
                 maxPerUser: a.maxPerUser ?? 1,
               })),
             },
@@ -383,36 +366,17 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
     throw ApiError.conflict(`Campaign cannot be edited in status ${campaign.status}`);
   }
   const platform = platformOf(campaign.reelUrl);
-  const rewardFree = isRewardFree(platform);
   if (body.reelUrl && platformOf(body.reelUrl) !== platform) {
     // The price depends on the app, so a campaign keeps its app.
     const message = `This campaign is for a ${platformName(platform)} link. For another app, please create a new campaign`;
     throw ApiError.validation(message, [{ path: 'reelUrl', message }]);
-  }
-  if (rewardFree && (body.budgetPaise !== undefined || body.activities)) {
-    throw ApiError.validation(NO_REVIEW_REWARD_MESSAGE, [{ path: 'reelUrl', message: NO_REVIEW_REWARD_MESSAGE }]);
-  }
-  if (campaign.targetTask && (body.budgetPaise !== undefined || body.activities)) {
-    const message = 'This campaign has a count, so its tasks and budget cannot be changed. Create a new campaign instead';
-    throw ApiError.validation(message, [{ path: 'target', message }]);
   }
   const startDate = body.startDate ?? campaign.startDate;
   const endDate = body.endDate ?? campaign.endDate;
   if (endDate <= startDate) throw ApiError.validation('endDate must be after startDate', [{ path: 'endDate', message: 'endDate must be after startDate' }]);
   if (endDate.getTime() <= Date.now()) throw ApiError.validation('endDate must be in the future', [{ path: 'endDate', message: 'endDate must be in the future' }]);
 
-  const budgetPaise = body.budgetPaise !== undefined ? BigInt(body.budgetPaise) : (campaign.budget?.totalPaise ?? 0n);
-  const activities = body.activities;
-  let evidence: boolean[] = [];
-  if (activities) {
-    evidence = validateActivitiesAgainstRules(activities, await getRuleMap());
-    if (activities.some((a) => BigInt(a.rewardPaise) > budgetPaise)) throw ApiError.validation('Each activity reward must be ≤ budgetPaise');
-    const subs = await prisma.activitySubmission.count({ where: { campaignId } });
-    if (subs > 0) throw ApiError.conflict('Activities cannot be replaced once submissions exist');
-  } else if (campaign.activities.some((a) => a.rewardPaise > budgetPaise)) {
-    throw ApiError.validation('Each activity reward must be ≤ budgetPaise');
-  }
-
+  // Reward, tasks and budget are the admin's: body.budgetPaise and body.activities (older website) are ignored.
   let feePaise = 0n;
   const updated = await withTx(async (tx) => {
     // A rejected campaign got its money back, so re-sending it is charged again.
@@ -439,29 +403,6 @@ export async function update(userId: string, campaignId: string, body: UpdateCam
           expectedTotalPaise: null,
         });
       }
-    }
-    if (body.budgetPaise !== undefined) {
-      const b = campaign.budget;
-      if (b && budgetPaise < b.reservedPaise + b.spentPaise) throw ApiError.conflict('Budget cannot be lower than reserved + spent');
-      await tx.campaignBudget.upsert({
-        where: { campaignId },
-        create: { campaignId, totalPaise: budgetPaise },
-        update: { totalPaise: budgetPaise },
-      });
-    }
-    if (activities) {
-      await tx.campaignActivity.deleteMany({ where: { campaignId } });
-      await tx.campaignActivity.createMany({
-        data: activities.map((a, i) => ({
-          campaignId,
-          type: a.type,
-          title: a.title,
-          instructions: a.instructions,
-          rewardPaise: BigInt(a.rewardPaise),
-          requiresEvidence: evidence[i]!,
-          maxPerUser: a.maxPerUser ?? 1,
-        })),
-      });
     }
     return tx.campaign.update({
       where: { id: campaignId },

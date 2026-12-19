@@ -44,9 +44,8 @@ const campaignFields = {
 export const DEFAULT_CAMPAIGN_DAYS = 30;
 
 /**
- * Create accepts either the full form (activities + dates) or the simple form:
- * `{ title, reelUrl, description?, rewardPaise, budgetPaise }` — dates default to
- * now → +30 days and a single activity matching the link's platform is created.
+ * Create: title + link, optional description and dates (default now → +30 days).
+ * The task, reward and budget always come from the admin's settings.
  * Google review links take no reward, budget or activities (see platform.ts).
  */
 export const createCampaignBody = z
@@ -56,9 +55,9 @@ export const createCampaignBody = z
     startDate: campaignFields.startDate.optional(),
     endDate: campaignFields.endDate.optional(),
     activities: campaignFields.activities.optional(),
-    /** Simple form: reward per user (paise). Defaults to SystemConfig `campaign.defaultRewardPaise`. */
+    /** Ignored: the admin sets the reward per app. Still accepted from older versions of the website. */
     rewardPaise: z.number().int().positive().max(100_000_000).optional(),
-    /** Defaults to SystemConfig `campaign.defaultBudgetPaise`. */
+    /** Ignored, like `activities`: the admin's settings decide (campaign.defaultBudgetPaise or count × reward). */
     budgetPaise: campaignFields.budgetPaise.optional(),
     /** Count-based campaign, e.g. { task: 'INSTAGRAM_LIKE', count: 100 }: price = count × price per person. */
     target: z

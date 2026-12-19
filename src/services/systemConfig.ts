@@ -18,7 +18,7 @@ export const CONFIG_DEFAULTS = {
   >,
   // Count-based tasks: one link = `size` people (e.g. 50 likes) for `pricePaise` (e.g. ₹20).
   // The influencer may buy up to `maxPacks` of them (1 = only 50). Each user gets the app's reward
-  // from campaign.rewardsPaise (rewardPaise here is old and not used).
+  // from campaign.rewardsPaise and the price is the app's campaign.feesPaise (rewardPaise and pricePaise here are old and not used).
   // Off = that app uses the normal price per link.
   'campaign.countTasks': {
     INSTAGRAM_LIKE: { enabled: false, size: 50, pricePaise: 2_000, maxPacks: 1 },
@@ -91,7 +91,8 @@ const countTask = z.preprocess(
     .object({
       enabled: z.boolean(),
       size: z.number().int().min(1).max(10_000),
-      pricePaise: z.number().int().min(100).max(10_000_000),
+      /** Old and not used: the price is campaign.feesPaise of the app. */
+      pricePaise: z.number().int().min(0).max(10_000_000).optional(),
       rewardPaise: z.number().int().min(1).max(1_000_000).optional(),
       maxPacks: z.number().int().min(1).max(50),
       watchMinutes: z.number().int().min(1).max(180).optional(),
@@ -218,12 +219,12 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',
   'payment.receiver': 'Where influencers send money to fill their wallet: UPI ID, name shown in the UPI app, and optional bank details.',
   'audit.openingBalance': 'Bank balance on a start day, typed by the admin. The money audit adds money in and takes away money out from that day.',
-  'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), price per link, most links per campaign (maxPacks), minimum watch minutes.',
+  'campaign.countTasks': 'Tasks with a count (Instagram likes, YouTube Short, YouTube Long): on/off, people per link (size), most links per campaign (maxPacks), minimum watch minutes.',
   'campaign.customPlatforms': 'Apps added by the admin: name, websites allowed for links, on/off, price per link and reward per user.',
   'campaign.platformFee': 'Platform fee added to the campaign price, shown to influencers only: FIXED (paise per campaign) or PERCENT (of the price). 0 = no fee.',
   'campaign.platformsEnabled': 'Which apps influencers can create new campaigns for. Off = hidden for new campaigns; running ones keep going.',
   'topup.minPaise': 'Smallest amount an influencer can add to their wallet in one go (₹100 = 10000).',
-  'campaign.defaultBudgetPaise': 'Total budget (paise) for campaigns created with only title + reel URL (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
+  'campaign.defaultBudgetPaise': 'Most money (paise) users can get from one link without a count (₹1,000 = 100000). Admins can change a campaign\'s budget later.',
   'withdrawal.minPaise': 'Minimum withdrawal amount in paise (₹100 = 10000).',
   'withdrawal.maxPaisePerDay': 'Maximum total withdrawal amount per user per calendar day (IST) in paise.',
   'withdrawal.maxOpenRequests': 'Maximum number of withdrawals a user can have in REQUESTED/APPROVED/PROCESSING at once.',

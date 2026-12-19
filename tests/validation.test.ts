@@ -277,6 +277,7 @@ describe('count-based campaigns', () => {
   };
   it('admin settings are checked', () => {
     expect(() => validateConfigValue('campaign.countTasks', tasks)).not.toThrow();
+    expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { enabled: true, size: 20, maxPacks: 1 } })).not.toThrow();
     expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, maxPacks: 0 } })).toThrow();
     expect(() => validateConfigValue('campaign.countTasks', { ...tasks, INSTAGRAM_LIKE: { ...tasks.INSTAGRAM_LIKE, size: 0 } })).toThrow();
     expect(() => validateConfigValue('campaign.countTasks', { ...tasks, YOUTUBE_LONG: { ...tasks.YOUTUBE_LONG, watchMinutes: undefined } })).toThrow();
