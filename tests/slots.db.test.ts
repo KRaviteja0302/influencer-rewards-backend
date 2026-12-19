@@ -295,6 +295,26 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect((await list(other!))[0]).toMatchObject({ people: { joined: 1, left: 3 } });
   });
 
+  it('influencers start at once; only an admin can block and allow again', async () => {
+    const influencers = await import('../src/modules/influencers/service');
+    const [u] = await makeUsers(1);
+    const inf = await influencers.register(u!, { displayName: 'Asha' }, actor);
+    expect(inf.verificationStatus).toBe('VERIFIED');
+    await influencers.updateSocial(u!, { instagramHandle: 'asha', instagramProfileUrl: 'https://www.instagram.com/asha/' }, actor);
+    expect((await influencers.getMe(u!)).verificationStatus).toBe('VERIFIED');
+
+    await influencers.verify(inf.id, { decision: 'REJECTED', reason: 'Fake links' }, actor);
+    // Saving the profile again does not unblock.
+    expect((await influencers.updateMe(u!, { displayName: 'Asha R' })).verificationStatus).toBe('REJECTED');
+    await influencers.updateSocial(u!, { instagramHandle: 'asha2', instagramProfileUrl: 'https://www.instagram.com/asha2/' }, actor);
+    expect((await influencers.getMe(u!)).verificationStatus).toBe('REJECTED');
+    const { create } = await import('../src/modules/campaigns/service');
+    await expect(create(u!, { title: 'T', reelUrl: 'https://www.instagram.com/reel/abc/' } as never, actor)).rejects.toThrow('blocked');
+
+    await influencers.verify(inf.id, { decision: 'VERIFIED' }, actor);
+    expect((await influencers.getMe(u!)).verificationStatus).toBe('VERIFIED');
+  });
+
   it('paused keeps the queue, cancelled empties it', async () => {
     const c = await makeCampaign(1);
     const [a, b] = await makeUsers(2);

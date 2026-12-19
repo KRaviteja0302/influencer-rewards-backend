@@ -213,7 +213,7 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
 
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'campaign.autoApprove':
-    'true: campaigns from VERIFIED influencers go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
+    'true: campaigns go live immediately (admins can still pause/cancel). false: campaigns wait for admin approval.',
   'campaign.rewardsPaise': 'Reward paid to each user per app for links without a count, in paise (₹10 = 1000). Allowed ₹1–₹1,000. GOOGLE_VISIT pays for a visit photo on Google campaigns (0 = off); Google reviews themselves are never paid.',
   'campaign.defaultRewardPaise': 'Not used any more (see campaign.rewardsPaise). Reward per user (paise) for campaigns created with only title + reel URL (₹10 = 1000). Allowed ₹1–₹1,000.',
   'campaign.feesPaise': 'Price per campaign link in paise, taken from the influencer\'s wallet when the campaign is created (₹100 = 10000).',

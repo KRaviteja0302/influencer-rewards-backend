@@ -232,7 +232,7 @@ model Influencer {
   displayName        String                       @map("display_name") @db.VarChar(120)
   bio                String?
   category           String?                      @db.VarChar(60)
-  verificationStatus InfluencerVerificationStatus @default(PENDING) @map("verification_status")
+  verificationStatus InfluencerVerificationStatus @default(VERIFIED) @map("verification_status") // REJECTED = blocked by an admin; PENDING is not used any more
   rejectionReason    String?                      @map("rejection_reason")
   verifiedAt         DateTime?                    @map("verified_at")
   verifiedById       String?                      @map("verified_by_id") @db.Uuid

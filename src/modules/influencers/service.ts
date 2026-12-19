@@ -17,6 +17,7 @@ export async function getInfluencerByUser(userId: string) {
   return inf;
 }
 
+/** Influencers start at once: no admin approval. An admin can block one later (`verify`). */
 export async function register(userId: string, body: RegisterBody, actor: AuditContext) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, influencer: { select: { id: true } } } });
   if (!user) throw ApiError.notFound('User not found');
@@ -31,7 +32,8 @@ export async function register(userId: string, body: RegisterBody, actor: AuditC
           displayName: body.displayName,
           bio: body.bio,
           category: body.category,
-          verificationStatus: 'PENDING',
+          verificationStatus: 'VERIFIED',
+          verifiedAt: new Date(),
           ...(body.instagramHandle && body.instagramProfileUrl
             ? {
                 socialAccounts: {
@@ -54,7 +56,7 @@ export async function register(userId: string, body: RegisterBody, actor: AuditC
     await writeAudit(actor, { action: 'INFLUENCER_REGISTERED', entityType: 'INFLUENCER', entityId: inf.id, after: { displayName: inf.displayName, handle: body.instagramHandle ?? null } });
     void notifyAdmins('INFLUENCERS_MANAGE', {
       type: 'VERIFICATION',
-      title: 'New influencer awaiting verification',
+      title: 'New influencer joined',
       body: `${inf.displayName}${body.instagramHandle ? ` (@${body.instagramHandle})` : ''} registered as an influencer.`,
       data: { influencerId: inf.id },
     });
@@ -74,25 +76,10 @@ export async function getMe(userId: string) {
 
 export async function updateMe(userId: string, body: UpdateInfluencerBody) {
   const inf = await getInfluencerByUser(userId);
-  // A rejected creator re-sends their profile by saving it again.
-  const resubmit = inf.verificationStatus === 'REJECTED';
-  const updated = await prisma.influencer.update({
-    where: { id: inf.id },
-    data: { ...body, ...(resubmit ? { verificationStatus: 'PENDING' as const, rejectionReason: null, verifiedAt: null, verifiedById: null } : {}) },
-    include,
-  });
-  if (resubmit) {
-    void notifyAdmins('INFLUENCERS_MANAGE', {
-      type: 'VERIFICATION',
-      title: 'Influencer re-submitted for verification',
-      body: `${updated.displayName} sent their profile again.`,
-      data: { influencerId: updated.id },
-    });
-  }
-  return influencerDTO(updated);
+  return influencerDTO(await prisma.influencer.update({ where: { id: inf.id }, data: body, include }));
 }
 
-/** Replaces the primary Instagram account and re-submits for verification. */
+/** Replaces the primary Instagram account. A blocked influencer stays blocked. */
 export async function updateSocial(userId: string, body: SocialBody, actor: AuditContext) {
   const inf = await getInfluencerByUser(userId);
   const handle = body.instagramHandle.toLowerCase();
@@ -111,7 +98,7 @@ export async function updateSocial(userId: string, body: SocialBody, actor: Audi
       }
       return tx.influencer.update({
         where: { id: inf.id },
-        data: { verificationStatus: 'PENDING', rejectionReason: null, verifiedAt: null, verifiedById: null },
+        data: { updatedAt: new Date() },
         include,
       });
     });
@@ -119,12 +106,12 @@ export async function updateSocial(userId: string, body: SocialBody, actor: Audi
       action: 'INFLUENCER_SOCIAL_UPDATED',
       entityType: 'INFLUENCER',
       entityId: inf.id,
-      before: { verificationStatus: inf.verificationStatus, handles: inf.socialAccounts.map((s) => s.handle) },
-      after: { verificationStatus: 'PENDING', handle },
+      before: { handles: inf.socialAccounts.map((s) => s.handle) },
+      after: { handle },
     });
     void notifyAdmins('INFLUENCERS_MANAGE', {
       type: 'VERIFICATION',
-      title: 'Influencer re-submitted verification',
+      title: 'Influencer changed their Instagram account',
       body: `${inf.displayName} updated their Instagram account to @${handle}.`,
       data: { influencerId: inf.id },
     });
@@ -200,6 +187,7 @@ export async function adminList(query: AdminInfluencersQuery) {
   };
 }
 
+/** Block (REJECTED) or allow again (VERIFIED). A blocked influencer cannot create or edit campaigns. */
 export async function verify(influencerId: string, body: VerifyBody, actor: AuditContext) {
   const inf = await prisma.influencer.findUnique({ where: { id: influencerId }, include });
   if (!inf) throw ApiError.notFound('Influencer not found');
@@ -220,11 +208,11 @@ export async function verify(influencerId: string, body: VerifyBody, actor: Audi
   });
   notifyUserAsync(inf.userId, {
     type: 'VERIFICATION',
-    title: body.decision === 'VERIFIED' ? 'You are verified!' : 'Verification rejected',
+    title: body.decision === 'VERIFIED' ? 'Your influencer account is open again' : 'Your influencer account is blocked',
     body:
       body.decision === 'VERIFIED'
-        ? 'Your influencer profile is verified. You can now create campaigns.'
-        : `Your influencer verification was rejected: ${body.reason}. Update your Instagram details to re-submit.`,
+        ? 'You can create campaigns again.'
+        : `Reason: ${body.reason}. If you think this is a mistake, contact support.`,
     data: { influencerId },
   });
   return influencerDTO(updated);

@@ -68,7 +68,7 @@ const FAQ = [
   {
     question: 'How do I become an influencer on the platform?',
     answer:
-      'Go to Profile → Become an influencer, enter your Instagram handle and profile link. Our team verifies the account; once verified you can create campaigns with a budget and reward activities from the web dashboard.',
+      'Go to Profile → Become an influencer, enter your name and tap Submit. Your dashboard opens at once, and you can add your first campaign.',
   },
   {
     question: 'How do I delete my account or download my data?',

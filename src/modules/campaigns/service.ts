@@ -43,9 +43,10 @@ export async function getInfluencerForUser(userId: string) {
   return inf;
 }
 
+/** Everyone who registered is VERIFIED, until an admin blocks them. */
 async function requireVerifiedInfluencer(userId: string) {
   const inf = await getInfluencerForUser(userId);
-  if (inf.verificationStatus !== 'VERIFIED') throw ApiError.forbidden('Your influencer profile must be VERIFIED to create or edit campaigns');
+  if (inf.verificationStatus !== 'VERIFIED') throw ApiError.forbidden('Your influencer account is blocked. Please contact support.');
   return inf;
 }
 
@@ -330,7 +331,7 @@ export async function create(userId: string, body: CreateCampaignBody, actor: Au
     throw ApiError.validation('endDate must be after startDate', [{ path: 'endDate', message: 'endDate must be after startDate' }]);
   }
 
-  // Auto-approve: campaigns from verified influencers go live straight away
+  // Auto-approve: campaigns go live straight away
   // (admins can still pause / cancel). Controlled by system config.
   const autoApprove = Boolean(await getConfig('campaign.autoApprove'));
   const status: CampaignStatus = autoApprove ? (startDate <= now ? 'ACTIVE' : 'APPROVED') : 'PENDING_APPROVAL';
