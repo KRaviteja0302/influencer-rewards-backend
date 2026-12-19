@@ -2,6 +2,7 @@ import type { Request, RequestHandler, Response } from 'express';
 import { ipKeyGenerator, rateLimit, type Options, type Store } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { env, isTest } from '../config/env';
+import { verifyAccessToken } from '../lib/jwt';
 import { getRedis } from '../lib/redis';
 import { normalizeIndianPhone } from '../utils/phone';
 
@@ -34,8 +35,24 @@ function make(prefix: string, opts: Partial<Options>): RequestHandler {
   });
 }
 
-/** General API limiter per IP. */
-export const apiLimiter = make('api', { windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.RATE_LIMIT_MAX });
+/**
+ * Logged-in users are counted one by one: many phones on a mobile network share one IP, and the
+ * apps refresh by themselves. Only a valid token counts, so made-up tokens cannot get around the limit.
+ */
+export function apiKey(req: Request): string {
+  const token = /^bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+  if (token) {
+    try {
+      return `user:${verifyAccessToken(token).sub}`;
+    } catch {
+      // Not valid (or expired): count by IP.
+    }
+  }
+  return ipKey(req);
+}
+
+/** General API limiter per logged-in user, or per IP. */
+export const apiLimiter = make('api', { windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.RATE_LIMIT_MAX, keyGenerator: apiKey });
 
 /** OTP request: 5 per 15 minutes per phone (contract). */
 export const otpPhoneLimiter = make('otp-phone', {
