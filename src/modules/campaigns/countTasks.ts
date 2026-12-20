@@ -20,7 +20,7 @@ export const TASK_PLATFORM: Record<CountTask, CampaignPlatform> = {
 
 /** Shown to the influencer: task name and what the count means. */
 export const TASK_LABELS: Record<CountTask, { name: string; unit: string }> = {
-  INSTAGRAM_LIKE: { name: 'Likes', unit: 'likes' },
+  INSTAGRAM_LIKE: { name: 'Likes & comments', unit: 'likes & comments' },
   YOUTUBE_SHORT: { name: 'Short video', unit: 'people' },
   YOUTUBE_LONG: { name: 'Long video', unit: 'people' },
 };
@@ -72,8 +72,8 @@ export function countTaskActivity(task: CountTask, s: CountTaskSetting, rewardPa
   const m = s.watchMinutes ?? 15;
   const text: Record<CountTask, { title: string; instructions: string }> = {
     INSTAGRAM_LIKE: {
-      title: 'Like the post',
-      instructions: 'Open the post and like it. Then send a screenshot that shows your like.',
+      title: 'Like and comment on the post',
+      instructions: 'Open the post, like it and write a comment. Then send a screenshot that shows your like and your comment.',
     },
     YOUTUBE_SHORT: {
       title: 'Watch the Short and comment',
@@ -87,9 +87,9 @@ export function countTaskActivity(task: CountTask, s: CountTaskSetting, rewardPa
   return { type: 'CUSTOM', ...text[task], rewardPaise, requiresEvidence: true, maxPerUser: 1 };
 }
 
-/** "100 likes", "50 people (Short video)". */
+/** "100 likes & comments", "50 people (Short video)". */
 export function targetLabel(task: string, count: number): string {
   const l = TASK_LABELS[task as CountTask];
   if (!l) return `${count}`;
-  return task === 'INSTAGRAM_LIKE' ? `${count} likes` : `${count} people (${l.name})`;
+  return task === 'INSTAGRAM_LIKE' ? `${count} ${l.unit}` : `${count} people (${l.name})`;
 }

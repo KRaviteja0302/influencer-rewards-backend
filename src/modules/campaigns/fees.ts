@@ -160,11 +160,11 @@ export async function refundMissingPeople(tx: Tx, campaignId: string) {
     { kind: 'CAMPAIGN_FEE_REFUND', amount: amountPaise },
     {
       key: ledgerKeys.campaignRefund(campaignId, 'missing'),
-      description: `Refund for ${missing} missing ${c.targetTask === 'INSTAGRAM_LIKE' ? 'likes' : 'people'}: "${c.title}"`.slice(0, 500),
+      description: `Refund for ${missing} missing people: "${c.title}"`.slice(0, 500),
       referenceType: 'CAMPAIGN',
       referenceId: campaignId,
       createdById: null,
     },
   );
-  return { userId: c.influencer.userId, title: c.title, amountPaise, missing, done, unit: c.targetTask === 'INSTAGRAM_LIKE' ? 'likes' : 'people' };
+  return { userId: c.influencer.userId, title: c.title, amountPaise, missing, done, unit: 'people' };
 }

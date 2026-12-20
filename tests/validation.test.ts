@@ -305,7 +305,7 @@ describe('count-based campaigns', () => {
     expect(enabledTasksFor('YOUTUBE', tasks)).toEqual(['YOUTUBE_LONG']);
     expect(enabledTasksFor('GOOGLE_REVIEW', tasks)).toEqual([]);
     expect(countTaskActivity('YOUTUBE_LONG', tasks.YOUTUBE_LONG, 1000)).toMatchObject({ title: 'Like, comment and watch 15 minutes', rewardPaise: 1000, maxPerUser: 1 });
-    expect(targetLabel('INSTAGRAM_LIKE', 100)).toBe('100 likes');
+    expect(targetLabel('INSTAGRAM_LIKE', 100)).toBe('100 likes & comments');
   });
   it('create body accepts a target', () => {
     const ok = createCampaignBody.safeParse({ title: 'My post', reelUrl: 'https://www.instagram.com/reel/abc/', target: { task: 'INSTAGRAM_LIKE', count: 100 } });
