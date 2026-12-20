@@ -76,7 +76,7 @@ export async function requestDeletion(userId: string, reason: string | undefined
 export async function exportData(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, include: userInclude });
   if (!user) throw ApiError.notFound('User not found');
-  const [wallet, submissions, withdrawals, notifications, clicksCount, conversions] = await Promise.all([
+  const [wallet, submissions, withdrawals, notifications, clicksCount, conversions, supportTickets] = await Promise.all([
     prisma.wallet.findUnique({ where: { userId }, include: { transactions: { orderBy: { createdAt: 'desc' } } } }),
     prisma.activitySubmission.findMany({
       where: { userId },
@@ -87,6 +87,7 @@ export async function exportData(userId: string) {
     prisma.notification.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 1000 }),
     prisma.clickEvent.count({ where: { userId } }),
     prisma.conversion.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+    prisma.supportTicket.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { id: true, subject: true, message: true, status: true, reply: true, repliedAt: true, createdAt: true } }),
   ]);
   return {
     exportedAt: new Date().toISOString(),
@@ -108,6 +109,7 @@ export async function exportData(userId: string) {
     conversions: conversions.map((c) => ({ id: c.id, campaignId: c.campaignId, activityId: c.activityId, rewardPaise: toNum(c.rewardPaise), createdAt: c.createdAt })),
     withdrawals: withdrawals.map(withdrawalDTO),
     notifications: notifications.map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, readAt: n.readAt, createdAt: n.createdAt })),
+    supportTickets,
     clicksCount,
   };
 }

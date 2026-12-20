@@ -512,4 +512,23 @@ describe.skipIf(!usable)('slot allocation (PostgreSQL)', () => {
     expect(r.people[0]!.user.id).toBe(u[50]);
     expect(r.people[0]!.user.phone).toMatch(/[*xX•]/);
   });
+
+  it('support message: the admin sees it, replies, and the user gets the answer', async () => {
+    const support = await import('../src/modules/support/service');
+    const query = { page: 1, limit: 20, order: 'desc' as const };
+    const [user] = await makeUsers(1);
+    const { id } = await support.createTicket(user!, { subject: 'Reward not credited', message: 'I sent my screenshot yesterday' }, actor);
+    const open = await support.adminList({ ...query, status: 'OPEN', q: 'SCREENSHOT' });
+    expect(open.meta.total).toBe(1);
+    expect(open.data[0]).toMatchObject({ id, subject: 'Reward not credited', status: 'OPEN', reply: null, user: { id: user } });
+
+    await support.reply(id, 'Your reward is added now', actor);
+    expect((await support.adminList({ ...query, status: 'OPEN' })).meta.total).toBe(0);
+    expect((await support.adminList({ ...query, status: 'DONE' })).data[0]).toMatchObject({ id, reply: 'Your reward is added now' });
+    await expect.poll(() => db.notification.findFirst({ where: { userId: user } })).toMatchObject({ title: 'Reply: Reward not credited', body: 'Your reward is added now' });
+
+    const second = await support.createTicket(user!, { subject: 'Thanks', message: 'All good now, thank you' }, actor);
+    expect(await support.markDone(second.id, actor)).toMatchObject({ status: 'DONE', reply: null });
+    await expect(support.markDone(crypto.randomUUID(), actor)).rejects.toThrow('Message not found');
+  });
 });

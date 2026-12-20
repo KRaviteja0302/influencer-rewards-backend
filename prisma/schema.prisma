@@ -170,6 +170,7 @@ model User {
   withdrawals         Withdrawal[]
   packageRequests     PackageRequest[]
   walletTopups        WalletTopup[]
+  supportTickets      SupportTicket[]
   notifications       Notification[]
   fraudFlags          FraudFlag[]           @relation("FlaggedUser")
   auditLogs           AuditLog[]            @relation("Actor")
@@ -809,6 +810,32 @@ model PackageRequest {
   @@index([userId, status])
   @@index([status, createdAt])
   @@map("package_requests")
+}
+
+enum SupportTicketStatus {
+  OPEN
+  DONE
+}
+
+/// A message sent from Help & support in the app. Answered in the admin panel.
+model SupportTicket {
+  id          String              @id @default(uuid()) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  subject     String              @db.VarChar(150)
+  message     String
+  status      SupportTicketStatus @default(OPEN)
+  /// The last answer sent to the user.
+  reply       String?
+  repliedAt   DateTime?           @map("replied_at")
+  handledById String?             @map("handled_by_id") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("support_tickets")
 }
 
 /// Scrolling banners on the influencer home screen. Managed from the admin panel.
