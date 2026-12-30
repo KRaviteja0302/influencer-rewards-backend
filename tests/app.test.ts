@@ -50,6 +50,18 @@ describe('HTTP smoke tests (no database)', () => {
     expect(res.body.error.details[0]).toMatchObject({ path: 'phone' });
   });
 
+  it('PIN login checks the number, a 4-digit PIN and the phone id before anything else', async () => {
+    const res = await request(app).post('/api/v1/auth/pin/login').send({ phone: '98765', pin: '12a4', deviceId: 'x' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    const paths = (res.body.error.details as { path: string }[]).map((d) => d.path);
+    expect(paths).toEqual(expect.arrayContaining(['phone', 'pin', 'deviceId']));
+    const role = await request(app).post('/api/v1/auth/pin/setup').send({ phone: '9876543210', pin: '2580', deviceId: 'device-aaaaaaaaaaaaaaaa', role: 'ADMIN' });
+    expect(role.status).toBe(400);
+    expect((await request(app).put('/api/v1/auth/pin').send({ pin: '2580', deviceId: 'device-aaaaaaaaaaaaaaaa' })).status).toBe(401);
+    expect((await request(app).get('/api/v1/admin/pin-requests')).status).toBe(401);
+  });
+
   it('OTP verify rejects unknown fields and bad codes', async () => {
     const res = await request(app).post('/api/v1/auth/otp/verify').send({ phone: '9876543210', code: 'abc', role: 'ADMIN' });
     expect(res.status).toBe(400);

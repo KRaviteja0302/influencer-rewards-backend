@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationQuery } from '../../utils/pagination';
 import { normalizeIndianPhone } from '../../utils/phone';
 
 export const phoneSchema = z
@@ -64,3 +65,25 @@ export const passwordBody = z
 export type PasswordBody = z.infer<typeof passwordBody>;
 
 export const fcmTokenBody = z.object({ fcmToken: z.string().trim().min(10).max(4096) }).strict();
+
+// ───────────────────────────── PIN login (app) ─────────────────────────────
+
+export const pinSchema = z.string({ required_error: 'pin is required' }).regex(/^\d{4}$/, 'PIN must be 4 digits');
+/** Random id the app makes once and keeps on the phone. */
+export const deviceIdSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{16,128}$/, 'Invalid device id');
+
+export const pinStatusBody = z.object({ phone: phoneSchema }).strict();
+export const pinLoginBody = z.object({ phone: phoneSchema, pin: pinSchema, deviceId: deviceIdSchema }).strict();
+export type PinLoginBody = z.infer<typeof pinLoginBody>;
+export const pinSetupBody = z
+  .object({ phone: phoneSchema, pin: pinSchema, deviceId: deviceIdSchema, role: z.enum(['USER', 'INFLUENCER']).optional() })
+  .strict();
+export type PinSetupBody = z.infer<typeof pinSetupBody>;
+export const pinForgotBody = pinLoginBody;
+export const pinChangeBody = z.object({ currentPin: pinSchema.optional(), pin: pinSchema, deviceId: deviceIdSchema }).strict();
+export type PinChangeBody = z.infer<typeof pinChangeBody>;
+
+export const PIN_REQUEST_STATUSES = ['PENDING', 'ALLOWED', 'REJECTED'] as const;
+export const adminPinRequestsQuery = paginationQuery.extend({ status: z.enum(PIN_REQUEST_STATUSES).optional() });
+export type AdminPinRequestsQuery = z.infer<typeof adminPinRequestsQuery>;
+export const pinRequestIdParam = z.object({ id: z.string().uuid() });

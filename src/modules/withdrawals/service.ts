@@ -8,6 +8,7 @@ import { withdrawalDTO, type WithdrawalWithPayments } from '../../services/dto';
 import { ApiError } from '../../utils/ApiError';
 import { pageMeta, skipTake } from '../../utils/pagination';
 import { writeAudit, type AuditContext } from '../audit/service';
+import { minutesText, WITHDRAW_HOLD_AFTER_PIN_CHANGE_MS } from '../auth/pin';
 import { checkWithdrawalAfterApprovals } from '../fraud/service';
 import { notifyAdmins, notifyUserAsync } from '../notifications/service';
 import { applyLedgerOp, lockRow, lockWallet } from '../wallet/ledger';
@@ -55,6 +56,13 @@ export async function create(userId: string, body: CreateWithdrawalBody, clientK
   }
   if (body.amountPaise > maxPerDay) {
     throw ApiError.validation(`Maximum withdrawal per day is ${formatINR(maxPerDay)}`, [{ path: 'amountPaise', message: `Must be at most ${maxPerDay}` }]);
+  }
+
+  // A PIN changed lately may mean someone else got in: money leaves only after a day.
+  const pin = await prisma.user.findUnique({ where: { id: userId }, select: { pinChangedAt: true } });
+  const waitMs = pin?.pinChangedAt ? pin.pinChangedAt.getTime() + WITHDRAW_HOLD_AFTER_PIN_CHANGE_MS - Date.now() : 0;
+  if (waitMs > 0) {
+    throw ApiError.conflict(`For your safety, withdrawals start 24 hours after a PIN change. Try again in ${minutesText(waitMs)}.`);
   }
 
   const amount = BigInt(body.amountPaise);

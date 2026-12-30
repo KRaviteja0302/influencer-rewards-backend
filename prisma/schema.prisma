@@ -150,6 +150,11 @@ model User {
   phone               String        @unique @db.VarChar(15) // E.164, e.g. +919876543210
   email               String?       @unique @db.VarChar(255)
   passwordHash        String?       @map("password_hash") // web login for influencers/admins
+  pinHash             String?       @map("pin_hash") // 4-digit app login PIN (bcrypt)
+  pinFailedAttempts   Int           @default(0) @map("pin_failed_attempts")
+  pinLockedUntil      DateTime?     @map("pin_locked_until")
+  pinChangedAt        DateTime?     @map("pin_changed_at") // withdrawals wait 24 h after a change
+  deviceIdHash        String?       @map("device_id_hash") @db.VarChar(64) // phone the account was last used on
   role                Role          @default(USER)
   status              AccountStatus @default(ACTIVE)
   fcmToken            String?       @map("fcm_token")
@@ -171,6 +176,7 @@ model User {
   packageRequests     PackageRequest[]
   walletTopups        WalletTopup[]
   supportTickets      SupportTicket[]
+  pinResetRequests    PinResetRequest[]
   notifications       Notification[]
   fraudFlags          FraudFlag[]           @relation("FlaggedUser")
   auditLogs           AuditLog[]            @relation("Actor")
@@ -836,6 +842,31 @@ model SupportTicket {
   @@index([status, createdAt])
   @@index([userId, createdAt])
   @@map("support_tickets")
+}
+
+enum PinResetStatus {
+  PENDING
+  ALLOWED
+  REJECTED
+}
+
+/// "Forgot PIN" from a phone the account was not used on. An admin calls the number, then allows it.
+model PinResetRequest {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  /// The phone that asked (hash of the app's random id).
+  deviceIdHash String         @map("device_id_hash") @db.VarChar(64)
+  status       PinResetStatus @default(PENDING)
+  handledById  String?        @map("handled_by_id") @db.Uuid
+  handledAt    DateTime?      @map("handled_at")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId, status])
+  @@map("pin_reset_requests")
 }
 
 /// Scrolling banners on the influencer home screen. Managed from the admin panel.

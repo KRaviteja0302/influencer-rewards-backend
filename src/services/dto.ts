@@ -66,6 +66,7 @@ export function userDTO(u: UserWithRelations) {
     role: u.role,
     status: u.status,
     hasPassword: !!u.passwordHash, // whether web (email + password) login is set up
+    hasPin: !!u.pinHash, // whether app login with a PIN is set up
     createdAt: u.createdAt,
     profile: profileDTO(u.profile),
     influencer: u.influencer ? influencerDTO(u.influencer) : null,

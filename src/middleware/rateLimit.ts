@@ -67,6 +67,9 @@ export const otpPhoneLimiter = make('otp-phone', {
 /** OTP request: 20 per 15 minutes per IP (stops phone-number spraying). */
 export const otpIpLimiter = make('otp-ip', { windowMs: 15 * 60 * 1000, limit: 20 });
 
+/** PIN screen check (which screen to show): many phones can share one mobile-network IP. */
+export const pinStatusLimiter = make('pin-status', { windowMs: 15 * 60 * 1000, limit: 60 });
+
 /** OTP verify / password login: brute force protection. */
 export const authAttemptLimiter = make('auth-attempt', { windowMs: 15 * 60 * 1000, limit: 30 });
 
