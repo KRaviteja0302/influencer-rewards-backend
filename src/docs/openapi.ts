@@ -21,6 +21,7 @@ import * as txn from '../modules/transactions/schema';
 import * as usr from '../modules/users/schema';
 import * as wal from '../modules/wallet/schema';
 import * as wd from '../modules/withdrawals/schema';
+import * as web from '../modules/website/schema';
 
 type JsonSchema = Record<string, unknown>;
 type Access = 'public' | 'optional' | 'auth' | 'USER' | 'INFLUENCER' | 'INFLUENCER_OR_ADMIN' | 'ADMIN';
@@ -167,6 +168,7 @@ const schemas: Record<string, JsonSchema> = {
   Notification: obj({ id: uuid, type: { type: 'string', enum: ['SYSTEM', 'CAMPAIGN', 'REWARD', 'WALLET', 'VERIFICATION', 'WITHDRAWAL'] }, title: str, body: str, data: { type: 'object', nullable: true }, readAt: ndt, createdAt: dt }),
   FraudFlag: obj({ id: uuid, userId: { ...uuid, nullable: true }, entityType: str, entityId: nstr, reason: str, details: { type: 'object' }, severity: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] }, status: { type: 'string', enum: ['OPEN', 'REVIEWED', 'DISMISSED', 'ACTION_TAKEN'] }, reviewedById: nstr, reviewedAt: ndt, createdAt: dt }),
   RewardRule: obj({ id: uuid, activityType: { type: 'string', enum: [...rew.ACTIVITY_TYPES] }, defaultRewardPaise: int, minRewardPaise: int, maxRewardPaise: int, requiresEvidence: bool, isEnabled: bool }),
+  WebsiteEnquiry: obj({ id: uuid, name: str, email: str, phone: str, company: nstr, service: str, message: str, status: { type: 'string', enum: [...web.ENQUIRY_STATUSES] }, handledAt: ndt, createdAt: dt }),
   PinRequest: obj({ id: uuid, status: { type: 'string', enum: [...auth.PIN_REQUEST_STATUSES] }, createdAt: dt, handledAt: ndt, user: { type: 'object' } }),
   SupportTicket: obj({ id: uuid, subject: str, message: str, status: { type: 'string', enum: [...sup.TICKET_STATUSES] }, reply: nstr, repliedAt: ndt, createdAt: dt, user: { type: 'object' } }),
   Topup: obj({ id: uuid, amountPaise: int, utr: str, screenshotUrl: nstr, status: { type: 'string', enum: [...top.TOPUP_STATUSES] }, rejectionReason: nstr, reviewedAt: ndt, createdAt: dt, user: { type: 'object', description: 'admin views only' } }),
@@ -263,6 +265,8 @@ const E: Endpoint[] = [
   { method: 'post', path: '/notifications/read-all', tag: 'Notifications', summary: 'Mark all read', access: 'auth', response: empty },
   // Support
   { method: 'post', path: '/support/tickets', tag: 'Support', summary: 'Create support ticket', access: 'auth', body: sup.ticketBody, response: obj({ id: uuid }), status: 201 },
+  { method: 'get', path: '/website', tag: 'Website', summary: 'Contact details, social links and pictures for the public website', access: 'public', response: { type: 'object' } },
+  { method: 'post', path: '/website/enquiries', tag: 'Website', summary: 'Contact form on the public website (5 per hour per IP)', access: 'public', body: web.enquiryBody, response: obj({ received: { type: 'boolean' } }), status: 201 },
   { method: 'get', path: '/support/contact', tag: 'Support', summary: 'Business and support contact details', access: 'public', response: obj({ businessName: str, address: str, email: str, hours: str, grievanceOfficer: str }) },
   { method: 'post', path: '/auth/delete-request', tag: 'Auth', summary: 'Ask for account deletion from the website, with a phone code', access: 'public', body: auth.webDeleteRequestBody, response: obj({ deletionRequestedAt: dt }) },
   { method: 'get', path: '/support/faq', tag: 'Support', summary: 'FAQ', access: 'public', response: arr(obj({ question: str, answer: str })) },
@@ -293,6 +297,9 @@ const E: Endpoint[] = [
   { method: 'get', path: '/admin/support', tag: 'Admin: Support', summary: 'Messages from Help & support', access: 'ADMIN', permission: 'USERS_MANAGE', query: sup.adminTicketsQuery, response: arr(ref('SupportTicket')), paginated: true },
   { method: 'post', path: '/admin/support/{id}/reply', tag: 'Admin: Support', summary: 'Answer the user (in-app notification) and close the message', access: 'ADMIN', permission: 'USERS_MANAGE', body: sup.replyBody, response: ref('SupportTicket') },
   { method: 'post', path: '/admin/support/{id}/done', tag: 'Admin: Support', summary: 'Close the message without an answer', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('SupportTicket') },
+  { method: 'get', path: '/admin/website/enquiries', tag: 'Admin: Website', summary: 'Messages from the website Contact form', access: 'ADMIN', permission: 'USERS_MANAGE', query: web.adminEnquiriesQuery, response: arr(ref('WebsiteEnquiry')), paginated: true },
+  { method: 'post', path: '/admin/website/enquiries/{id}/done', tag: 'Admin: Website', summary: 'Mark the enquiry as done', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('WebsiteEnquiry') },
+  { method: 'post', path: '/admin/website/image', tag: 'Admin: Website', summary: 'Upload a website picture (then save its link in website.content)', access: 'ADMIN', permission: 'CONFIG_MANAGE', multipart: imageUpload, response: obj({ url: str }) },
   { method: 'get', path: '/admin/pin-requests', tag: 'Admin: Users', summary: 'Forgot PIN requests from a new phone', access: 'ADMIN', permission: 'USERS_MANAGE', query: auth.adminPinRequestsQuery, response: arr(ref('PinRequest')), paginated: true },
   { method: 'post', path: '/admin/pin-requests/{id}/allow', tag: 'Admin: Users', summary: 'Allow: that phone may now set a new PIN with Forgot PIN', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('PinRequest') },
   { method: 'post', path: '/admin/pin-requests/{id}/reject', tag: 'Admin: Users', summary: 'Reject the Forgot PIN request', access: 'ADMIN', permission: 'USERS_MANAGE', response: ref('PinRequest') },

@@ -885,3 +885,29 @@ model Banner {
   @@index([isActive, sortOrder])
   @@map("banners")
 }
+
+// ───────────────────────────── Website ─────────────────────────────
+
+enum EnquiryStatus {
+  NEW
+  DONE
+}
+
+/// A message sent from the Contact form on the public website. Seen in the admin panel.
+model WebsiteEnquiry {
+  id          String        @id @default(uuid()) @db.Uuid
+  name        String        @db.VarChar(80)
+  email       String        @db.VarChar(160)
+  phone       String        @db.VarChar(20)
+  company     String?       @db.VarChar(120)
+  service     String        @db.VarChar(40)
+  message     String
+  status      EnquiryStatus @default(NEW)
+  handledById String?       @map("handled_by_id") @db.Uuid
+  handledAt   DateTime?     @map("handled_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("website_enquiries")
+}

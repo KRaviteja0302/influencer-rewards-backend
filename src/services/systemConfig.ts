@@ -61,7 +61,31 @@ export const CONFIG_DEFAULTS = {
   'fraud.withdrawalAfterApprovals.windowHours': 24,
   'support.faq': [] as { question: string; answer: string }[],
   'support.contact': { email: 'support@example.com', hours: 'Mon–Sat, 10:00–18:00 IST' },
+  // Public website: phone, social links and pictures set in the admin panel. Empty = not shown.
+  'website.content': {
+    phone: '',
+    whatsapp: '',
+    instagramUrl: '',
+    youtubeUrl: '',
+    facebookUrl: '',
+    refundUrl: '',
+    appUrl: '',
+    heroImageUrl: '',
+    aboutImageUrl: '',
+  } as WebsiteContent,
 } as const;
+
+export interface WebsiteContent {
+  phone: string;
+  whatsapp: string;
+  instagramUrl: string;
+  youtubeUrl: string;
+  facebookUrl: string;
+  refundUrl: string;
+  appUrl: string;
+  heroImageUrl: string;
+  aboutImageUrl: string;
+}
 
 export type ConfigKey = keyof typeof CONFIG_DEFAULTS;
 
@@ -209,6 +233,23 @@ export const CONFIG_VALIDATORS: Partial<Record<string, z.ZodTypeAny>> = {
       grievanceOfficer: z.string().trim().max(120).optional(),
     })
     .strict(),
+  'website.content': (() => {
+    const link = z.union([z.literal(''), z.string().trim().max(500).url('Enter a full link starting with https://').startsWith('https://', 'Use a link starting with https://')]);
+    const phone = z.union([z.literal(''), z.string().trim().regex(/^\+?[0-9 ]{10,16}$/, 'Enter a phone number like +91 98765 43210')]);
+    return z
+      .object({
+        phone,
+        whatsapp: phone,
+        instagramUrl: link,
+        youtubeUrl: link,
+        facebookUrl: link,
+        refundUrl: link,
+        appUrl: link,
+        heroImageUrl: link,
+        aboutImageUrl: link,
+      })
+      .strict();
+  })(),
 };
 
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
@@ -236,6 +277,7 @@ export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   'fraud.withdrawalAfterApprovals.windowHours': 'Window (hours) for rapid-withdrawal detection.',
   'support.faq': 'FAQ entries shown in apps: [{ question, answer }].',
   'support.contact': 'Business name, address, support email, hours and grievance officer, shown in the app and on the Terms and Privacy pages.',
+  'website.content': 'Public website: phone, WhatsApp, Instagram / YouTube / Facebook links, refund page, app link and pictures. Empty = not shown.',
 };
 
 const CACHE_TTL_MS = 30_000;

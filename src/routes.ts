@@ -14,6 +14,7 @@ import { campaignLinksRouter, linksRouter } from './modules/tracking/routes';
 import { transactionsRouter } from './modules/transactions/routes';
 import { usersRouter } from './modules/users/routes';
 import { walletRouter } from './modules/wallet/routes';
+import { websiteRouter } from './modules/website/routes';
 import { withdrawalsRouter } from './modules/withdrawals/routes';
 
 /** Everything under /api/v1 */
@@ -35,4 +36,5 @@ apiRouter.use('/banners', bannersRouter);
 apiRouter.use('/withdrawals', withdrawalsRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/support', supportRouter);
+apiRouter.use('/website', websiteRouter);
 apiRouter.use('/admin', adminRouter);

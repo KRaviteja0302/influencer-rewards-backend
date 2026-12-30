@@ -62,6 +62,15 @@ describe('HTTP smoke tests (no database)', () => {
     expect((await request(app).get('/api/v1/admin/pin-requests')).status).toBe(401);
   });
 
+  it('website contact form checks every field; admin enquiry pages need a login', async () => {
+    const res = await request(app).post('/api/v1/website/enquiries').send({ name: 'A', email: 'nope', phone: '12', service: 'Hacking', message: 'hi' });
+    expect(res.status).toBe(400);
+    const paths = (res.body.error.details as { path: string }[]).map((d) => d.path);
+    expect(paths).toEqual(expect.arrayContaining(['name', 'email', 'phone', 'service', 'message']));
+    expect((await request(app).get('/api/v1/admin/website/enquiries')).status).toBe(401);
+    expect((await request(app).post('/api/v1/admin/website/image')).status).toBe(401);
+  });
+
   it('OTP verify rejects unknown fields and bad codes', async () => {
     const res = await request(app).post('/api/v1/auth/otp/verify').send({ phone: '9876543210', code: 'abc', role: 'ADMIN' });
     expect(res.status).toBe(400);

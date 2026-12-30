@@ -78,3 +78,6 @@ export const clickLimiter = make('click', { windowMs: 60 * 1000, limit: 60 });
 
 /** Uploads / submissions. */
 export const uploadLimiter = make('upload', { windowMs: 60 * 60 * 1000, limit: 60 });
+
+/** Contact form on the public website: a few messages per hour from one IP. */
+export const enquiryLimiter = make('enquiry', { windowMs: 60 * 60 * 1000, limit: 5 });
