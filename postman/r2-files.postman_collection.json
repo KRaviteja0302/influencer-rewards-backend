@@ -1,0 +1,55 @@
+{
+  "info": {
+    "name": "GoViral - R2 image files",
+    "description": "Set baseUrl (e.g. http://localhost:4000/api/v1) and token (an access token from login). Pick an image in 'Upload image'.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "token", "value": "" },
+    { "key": "fileId", "value": "" }
+  ],
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+  "item": [
+    {
+      "name": "Upload image",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 created', () => pm.response.to.have.status(201));",
+        "const d = pm.response.json().data;",
+        "pm.test('only a key, no secrets', () => { pm.expect(d.key).to.match(/^files\\//); pm.expect(JSON.stringify(d)).to.not.include('r2.cloudflarestorage'); });",
+        "pm.collectionVariables.set('fileId', d.id);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/files",
+        "body": { "mode": "formdata", "formdata": [{ "key": "file", "type": "file", "src": "" }] }
+      }
+    },
+    {
+      "name": "List my images",
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('200', () => pm.response.to.have.status(200));"] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/files?page=1&limit=20" }
+    },
+    {
+      "name": "View link (signed, 10 min)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200', () => pm.response.to.have.status(200));",
+        "pm.test('has url', () => pm.expect(pm.response.json().data.url).to.be.a('string'));"
+      ] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/files/{{fileId}}/url" }
+    },
+    {
+      "name": "Delete image",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('deleted', () => pm.expect(pm.response.json().data.deleted).to.eql(true));"
+      ] } }],
+      "request": { "method": "DELETE", "url": "{{baseUrl}}/files/{{fileId}}" }
+    },
+    {
+      "name": "No login = 401",
+      "auth": { "type": "noauth" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/files" }
+    }
+  ]
+}

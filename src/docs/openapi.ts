@@ -21,6 +21,7 @@ import * as txn from '../modules/transactions/schema';
 import * as usr from '../modules/users/schema';
 import * as wal from '../modules/wallet/schema';
 import * as wd from '../modules/withdrawals/schema';
+import * as fil from '../modules/files/schema';
 import * as web from '../modules/website/schema';
 
 type JsonSchema = Record<string, unknown>;
@@ -267,6 +268,10 @@ const E: Endpoint[] = [
   { method: 'post', path: '/support/tickets', tag: 'Support', summary: 'Create support ticket', access: 'auth', body: sup.ticketBody, response: obj({ id: uuid }), status: 201 },
   { method: 'get', path: '/website', tag: 'Website', summary: 'Contact details, social links and pictures for the public website', access: 'public', response: { type: 'object' } },
   { method: 'post', path: '/website/enquiries', tag: 'Website', summary: 'Contact form on the public website (5 per hour per IP)', access: 'public', body: web.enquiryBody, response: obj({ received: { type: 'boolean' } }), status: 201 },
+  { method: 'post', path: '/files', tag: 'Files', summary: 'Upload an image (compressed, saved in Cloudflare R2)', access: 'auth', multipart: imageUpload, response: obj({ id: uuid, key: str, mimeType: str, sizeBytes: { type: 'integer' }, createdAt: str }), status: 201 },
+  { method: 'get', path: '/files', tag: 'Files', summary: 'My uploaded images', access: 'auth', query: fil.listQuery, response: arr(obj({ id: uuid, key: str, mimeType: str, sizeBytes: { type: 'integer' }, createdAt: str })), paginated: true },
+  { method: 'get', path: '/files/{id}/url', tag: 'Files', summary: 'A temporary link (10 min) to view my image', access: 'auth', response: obj({ url: str, expiresAt: str }) },
+  { method: 'delete', path: '/files/{id}', tag: 'Files', summary: 'Delete my image', access: 'auth', response: obj({ id: uuid, deleted: bool }) },
   { method: 'get', path: '/support/contact', tag: 'Support', summary: 'Business and support contact details', access: 'public', response: obj({ businessName: str, address: str, email: str, hours: str, grievanceOfficer: str }) },
   { method: 'post', path: '/auth/delete-request', tag: 'Auth', summary: 'Ask for account deletion from the website, with a phone code', access: 'public', body: auth.webDeleteRequestBody, response: obj({ deletionRequestedAt: dt }) },
   { method: 'get', path: '/support/faq', tag: 'Support', summary: 'FAQ', access: 'public', response: arr(obj({ question: str, answer: str })) },

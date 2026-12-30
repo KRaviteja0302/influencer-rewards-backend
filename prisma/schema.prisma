@@ -177,6 +177,7 @@ model User {
   walletTopups        WalletTopup[]
   supportTickets      SupportTicket[]
   pinResetRequests    PinResetRequest[]
+  files               UserFile[]
   notifications       Notification[]
   fraudFlags          FraudFlag[]           @relation("FlaggedUser")
   auditLogs           AuditLog[]            @relation("Actor")
@@ -526,6 +527,21 @@ model StoredFile {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("stored_files")
+}
+
+/// An image a user uploaded through /files. Only the storage key is kept, never a link.
+model UserFile {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  key       String   @unique @db.VarChar(200)
+  mimeType  String   @map("mime_type") @db.VarChar(50)
+  sizeBytes Int      @map("size_bytes")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@map("user_files")
 }
 
 model EvidenceFile {

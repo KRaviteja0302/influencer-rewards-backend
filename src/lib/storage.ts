@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import sharp from 'sharp';
 import { env, s3Enabled } from '../config/env';
 import { ApiError } from '../utils/ApiError';
 import { logger } from './logger';
@@ -15,7 +17,12 @@ export interface StorageAdapter {
   readonly kind: 'local' | 's3' | 'database';
   put(key: string, body: Buffer, contentType: string): Promise<StoredObject>;
   delete(key: string): Promise<void>;
+  /** S3/R2 only: a temporary signed link to read the object. */
+  signedUrl?(key: string, expiresInSeconds: number): Promise<string>;
 }
+
+/** How long a signed view link works. */
+export const SIGNED_URL_SECONDS = 10 * 60;
 
 export const ALLOWED_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export type AllowedImageMime = (typeof ALLOWED_IMAGE_MIME)[number];
@@ -94,10 +101,19 @@ class S3Storage implements StorageAdapter {
     });
   }
 
+  /**
+   * Public bucket (S3_PUBLIC_BASE_URL set): a direct link.
+   * Private bucket (e.g. Cloudflare R2): our own /uploads/<key> link, which app.ts
+   * turns into a short-lived signed link. So saved links never expire.
+   */
   private publicUrl(key: string): string {
     if (env.S3_PUBLIC_BASE_URL) return `${env.S3_PUBLIC_BASE_URL.replace(/\/$/, '')}/${key}`;
-    if (env.S3_ENDPOINT) return `${env.S3_ENDPOINT.replace(/\/$/, '')}/${this.bucket}/${key}`;
-    return `https://${this.bucket}.s3.${env.S3_REGION}.amazonaws.com/${key}`;
+    return `${env.API_PUBLIC_URL.replace(/\/$/, '')}/uploads/${key}`;
+  }
+
+  /** A temporary link to read a private object. */
+  signedUrl(key: string, expiresInSeconds: number): Promise<string> {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: expiresInSeconds });
   }
 
   async put(key: string, body: Buffer, contentType: string): Promise<StoredObject> {
@@ -179,13 +195,36 @@ export interface UploadedImage {
   sha256: string;
 }
 
-/** Validates magic bytes, hashes and stores an uploaded image buffer. */
+/** Longest side after compression. */
+const MAX_IMAGE_SIDE = 1600;
+
+/**
+ * Makes an image smaller: turns it upright, shrinks it to at most 1600 px and saves it as WEBP.
+ * Keeps the original when that is already smaller. Broken images are refused.
+ */
+export async function compressImage(buf: Buffer, mime: AllowedImageMime): Promise<{ buffer: Buffer; mime: AllowedImageMime }> {
+  let out: Buffer;
+  try {
+    out = await sharp(buf, { limitInputPixels: 50_000_000 })
+      .rotate()
+      .resize({ width: MAX_IMAGE_SIDE, height: MAX_IMAGE_SIDE, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toBuffer();
+  } catch {
+    throw ApiError.validation('This image could not be read. Please pick another one.');
+  }
+  return out.length < buf.length ? { buffer: out, mime: 'image/webp' } : { buffer: buf, mime };
+}
+
+/** Validates magic bytes, hashes, compresses and stores an uploaded image buffer. */
 export async function storeImage(folder: string, file: { buffer: Buffer; size: number }): Promise<UploadedImage> {
-  const mime = detectImageMime(file.buffer);
-  if (!mime) throw ApiError.validation('Only JPG, PNG or WEBP images are allowed');
+  const original = detectImageMime(file.buffer);
+  if (!original) throw ApiError.validation('Only JPG, PNG or WEBP images are allowed');
+  const { buffer, mime } = await compressImage(file.buffer, original);
   const key = buildObjectKey(folder, mime);
-  const stored = await getStorage().put(key, file.buffer, mime);
-  return { key: stored.key, url: stored.url, mimeType: mime, sizeBytes: file.size, sha256: sha256(file.buffer) };
+  const stored = await getStorage().put(key, buffer, mime);
+  // The hash is of the original upload, so the same photo sent twice is still spotted.
+  return { key: stored.key, url: stored.url, mimeType: mime, sizeBytes: buffer.length, sha256: sha256(file.buffer) };
 }
 
 export async function deleteQuietly(keys: string[]): Promise<void> {
